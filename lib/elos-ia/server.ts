@@ -160,7 +160,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const worksiteTools=elosIaWorksiteToolsForPersona(persona.key);
   const commercialTools=elosIaCommercialToolsForPersona(persona.key);
   let tools=[...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
-  const feasibilityRequest=isFeasibilityImportRequest(question,actionContext.attachmentNames);
+  const feasibilityRequest=isFeasibilityImportRequest(input.routingQuestion??question,actionContext.attachmentNames);
   if(feasibilityRequest&&(!actionTools.includes(FEASIBILITY_TOOL)||!access.can("commercial.incorporation.manage")))return {ok:false,status:403,error:"Você não tem permissão para preparar estudos de viabilidade."};
   if(feasibilityRequest) {
     tools=tools.filter(tool=>tool.name==="preparar_estudo_viabilidade");
