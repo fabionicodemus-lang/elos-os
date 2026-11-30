@@ -1,6 +1,6 @@
 // Elos IA — orquestração de uma pergunta (somente servidor).
 import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
-import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS } from "./feasibility-chat.mjs";
+import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS } from "./feasibility-chat.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
 import { runAgentTurn, trimHistory, emptyUsage, type AgentUsage, type AgentToolTrace } from "./agent-loop.mjs";
 import { getRoutedElosIaConfig, type ElosIaConfig } from "./config";
@@ -9,7 +9,7 @@ import { createOpenAiResponse, friendlyOpenAiError } from "./openai";
 import { buildElosIaInstructions, getElosIaPersona, type ElosIaPersonaKey } from "./personas";
 import { elosIaToolLabel, elosIaToolSchemas, runElosIaTool, type ElosIaProject, type ElosIaToolContext } from "./tools";
 import { checkElosIaQuota, estimateElosIaUsageCost, loadElosIaUsage, quotaView, recordElosIaUsage, type ElosIaQuotaView } from "./usage";
-import { elosIaAttachmentContent, parseElosIaAttachments, registerElosIaAttachments } from "./attachments";
+import { copyFeasibilitySource, elosIaAttachmentContent, parseElosIaAttachments, registerElosIaAttachments } from "./attachments";
 import { elosIaActionToolLabel, elosIaActionToolSchemas, elosIaActionToolsForPersona, isElosIaActionTool, runElosIaActionTool, type ElosIaActionToolContext } from "./action-tools";
 import { elosIaFinanceToolLabel, elosIaFinanceToolSchemas, elosIaFinanceToolsForPersona, isElosIaFinanceTool, runElosIaFinanceTool } from "./finance-tools";
 import { elosIaFinanceActionToolLabel, elosIaFinanceActionToolSchemas, elosIaFinanceActionToolsForPersona, isElosIaFinanceActionTool, runElosIaFinanceActionTool } from "./finance-action-tools";
@@ -101,15 +101,16 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   if(!question)return {ok:false,status:400,error:"Escreva uma pergunta."};
   let attachmentInputs;
   try{attachmentInputs=parseElosIaAttachments(input.attachments);}catch(error){return {ok:false,status:400,error:error instanceof Error?error.message:"Revise os anexos."};}
-  const profile=selectModelProfile(input.routingQuestion??question,attachmentInputs.length>0,input.history);
+  const proposalId=typeof input.feasibilityProposalId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.feasibilityProposalId)?input.feasibilityProposalId:null;
+  const reread=!attachmentInputs.length&&isFeasibilityDocumentFollowup(input.routingQuestion??question,Boolean(proposalId));
+  const profile=selectModelProfile(input.routingQuestion??question,attachmentInputs.length>0||reread,input.history);
   const config:ElosIaConfig=getRoutedElosIaConfig(profile);
   if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
   if(question.length>config.maxQuestionChars)return {ok:false,status:400,error:`A pergunta passou de ${config.maxQuestionChars} caracteres. Resuma e envie de novo.`};
 
   let usageSnapshot;
   try{usageSnapshot=await loadElosIaUsage(workspace.companyId,workspace.userId);}catch(error){console.error("[elos-ia]",error);return {ok:false,status:503,error:"Não foi possível conferir a cota do Elos IA agora. Tente novamente em instantes."};}
-  const proposalId=typeof input.feasibilityProposalId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.feasibilityProposalId)?input.feasibilityProposalId:null;
-  if(!attachmentInputs.length&&isFeasibilityChecklistQuestion(input.routingQuestion??question,Boolean(proposalId))){
+  if(!attachmentInputs.length&&!reread&&isFeasibilityChecklistQuestion(input.routingQuestion??question,Boolean(proposalId))){
     if(!access.can("commercial.incorporation.view"))return {ok:false,status:403,error:"Você não tem permissão para consultar estudos de viabilidade."};
     const reply=(text:string,actions:ElosIaActionView[]=[]):ElosIaAnswer=>({ok:true,text,persona:persona.key,consultas:[{nome:"Estudo de viabilidade salvo",ok:actions.length>0}],quota:quotaView(config,usageSnapshot),actions,visuals:[]});
     if(!workspace.projectId)return reply("Selecione o empreendimento do estudo para consultar as pendências.");
@@ -147,6 +148,11 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const turnId=crypto.randomUUID();
   let registeredAttachments=[] as Awaited<ReturnType<typeof registerElosIaAttachments>>;
   try{
+    if(reread){
+      if(!access.can('commercial.incorporation.manage')||!elosIaActionToolsForPersona(persona.key).includes(FEASIBILITY_TOOL))return {ok:false,status:403,error:'Você não tem permissão para preparar estudos de viabilidade.'};
+      if(!activeProject||!proposalId)return {ok:false,status:400,error:'Selecione o empreendimento e o estudo original ou anexe o PDF novamente.'};
+      attachmentInputs=await copyFeasibilitySource({supabase:workspace.supabase,companyId:workspace.companyId,projectId:activeProject.id,userId:workspace.userId,proposalId,turnId});
+    }
     registeredAttachments=await registerElosIaAttachments({supabase:workspace.supabase,companyId:workspace.companyId,projectId:activeProject?.id??null,userId:workspace.userId,turnId,attachments:attachmentInputs});
   }catch(error){console.error("[elos-ia] Falha nos anexos",error);return {ok:false,status:400,error:error instanceof Error?error.message:"Não foi possível preparar os anexos."};}
 
@@ -160,7 +166,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const worksiteTools=elosIaWorksiteToolsForPersona(persona.key);
   const commercialTools=elosIaCommercialToolsForPersona(persona.key);
   let tools=[...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
-  const feasibilityRequest=isFeasibilityImportRequest(input.routingQuestion??question,actionContext.attachmentNames);
+  const feasibilityRequest=reread||isFeasibilityImportRequest(input.routingQuestion??question,actionContext.attachmentNames);
   if(feasibilityRequest&&(!actionTools.includes(FEASIBILITY_TOOL)||!access.can("commercial.incorporation.manage")))return {ok:false,status:403,error:"Você não tem permissão para preparar estudos de viabilidade."};
   if(feasibilityRequest) {
     tools=tools.filter(tool=>tool.name==="preparar_estudo_viabilidade");

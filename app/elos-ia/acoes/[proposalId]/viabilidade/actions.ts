@@ -12,7 +12,10 @@ export async function confirmFeasibilityImport(_previous:{error:string|null},for
  try{const raw=String(form.get('reviewed_payload')??'');if(raw.length>250000)throw Error('Documento muito extenso.');payload=normalizeFeasibilityImport(JSON.parse(raw));if(!payload.study.name)throw Error('Informe o nome do estudo.');}
  catch(error){return {error:error instanceof Error?error.message:'Revise os dados.'};}
  const result=await supabase.rpc('ai_confirm_feasibility_import',{p_company:companyId,p_proposal:proposalId,p_reviewed:payload});
- if(result.error)return {error:result.error.message};
+ if(result.error){
+  if(result.error.code==='23505'&&result.error.message.includes('commercial_feasibility_company_code_uq'))return {error:'Já existe um estudo com esse código nesta construtora. Abra o estudo existente em Comercial > Incorporação > Viabilidade para revisá-lo, ou informe um código diferente apenas se quiser criar outro estudo. Nenhum dado foi sobrescrito.'};
+  return {error:result.error.message};
+ }
  const studyId=result.data?.study_id;
  if(typeof studyId!=='string'||!/^[0-9a-f-]{36}$/i.test(studyId))return {error:'Não foi possível localizar o estudo cadastrado.'};
  for(const path of ['/elos-ia/acoes','/comercial/incorporacao/viabilidade',`/elos-ia/acoes/${proposalId}/viabilidade`])revalidatePath(path);
