@@ -93,7 +93,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const access = await resolveElosIaAccess();
   const { workspace } = access;
   if (!access.allowed) return { ok:false,status:403,error:"Você não tem permissão para usar o Elos IA. Peça o acesso ao administrador da empresa." };
-  const config:ElosIaConfig=getElosIaConfig();
+  const config:ElosIaConfig=getElosIaConfig({hasAttachments:Array.isArray(input.attachments)&&input.attachments.length>0});
   if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
   const persona=getElosIaPersona(input.persona);
   if(!persona)return {ok:false,status:400,error:"Persona inválida."};

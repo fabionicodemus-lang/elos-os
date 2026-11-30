@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FeasibilityReviewForm } from "@/app/elos-ia/acoes/[proposalId]/viabilidade/review-form";
 import { normalizeFeasibilityImport, reportedFields, studyFields } from "@/lib/elos-ia/feasibility-import.mjs";
 import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
@@ -30,7 +31,7 @@ type FeasibilityMetrics = {
   financial_cost:number; contingency_cost:number;
 };
 type Study = {
-  id:string; name:string; code:string|null; status:string; converted_project_id:string|null;
+  id:string; updated_at:string; name:string; code:string|null; status:string; converted_project_id:string|null;
   approved_metrics:FeasibilityMetrics|null; approved_cashflow:CashflowRow[]|null;
   construction_start_date:string|null; preconstruction_months:number|null; project_type:string|null; city:string|null; state:string|null;
   legal_entity_id:string|null; apartment_cost_m2:number|null; garage_stairs_area_m2:number|null; garage_stairs_cost_m2:number|null;
@@ -67,7 +68,7 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
     supabase.from("legal_entities").select("id,legal_name,trade_name,entity_type").eq("company_id", companyId).eq("status", "active").order("legal_name"),
     supabase.rpc("has_company_permission", { target_company_id:companyId, target_permission:"commercial.incorporation.manage" }),
     supabase.rpc("has_company_permission", { target_company_id:companyId, target_permission:"commercial.incorporation.approve" }),
-    supabase.from("commercial_feasibility_imports").select("proposal_id,project_id,source_file,reviewed_payload,applied_fields").eq("company_id", companyId).eq("study_id", studyId).maybeSingle(),
+    supabase.from("commercial_feasibility_imports").select("proposal_id,project_id,source_file,reviewed_payload,applied_fields,revision,updated_at,legacy_study_snapshot").eq("company_id", companyId).eq("study_id", studyId).maybeSingle(),
   ]);
   if (!studyResult.data) notFound();
   const study = studyResult.data as Study;
@@ -80,6 +81,24 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
   const canManage = roleKey === "owner" || roleKey === "admin" || manageResult.data === true;
   const canApprove = roleKey === "owner" || roleKey === "admin" || approveResult.data === true;
   const editable = study.status === "draft" && canManage;
+  // An imported document is reviewed on its own premises, including partial rows.
+  // Never turn missing document assumptions into the legacy simulator's defaults.
+  if(importResult.error) throw new Error('Não foi possível conferir a origem do estudo. Tente novamente.');
+  if(imported && importedData) return <AppShell activeGroup="commercial" activeItem="feasibility"
+    eyebrow="Comercial · Incorporação · Viabilidade" title={study.name}
+    description={`${company.name} · estudo importado em rascunho`}
+    actions={<Link className="elos-button" href="/comercial/incorporacao/viabilidade">Todos os estudos</Link>}>
+    {messages.error?<div role="alert" className="auth-message error">{messages.error}</div>:null}
+    {messages.success?<div role="status" className="auth-message success">{messages.success}</div>:null}
+    <section className="registry-table-panel"><h2>Dados do documento · {imported.source_file}</h2>
+      <p>As tipologias, áreas, valores e referências abaixo pertencem ao estudo importado. Campos desconhecidos permanecem em branco e podem ser completados. O cadastro atual da obra e seu baseline não são substituídos.</p>
+      <div className="registry-form-grid">{reportedFields.map(([key,label,type])=><div key={key}><span>{label}</span><strong style={{display:'block'}}>{importedData.reported[key]==null?'Não informado':type==='date'?String(importedData.reported[key]):['vgv','profit','total_cost'].includes(key)?money(importedData.reported[key]):number(importedData.reported[key])}</strong></div>)}</div>
+      <p>Valores declarados no documento, sujeitos à conferência. TIR, fluxo de caixa e lucro recalculado exigem premissas completas e uma composição de custos sem sobreposição.</p>
+      <Link className="elos-button" href={`/elos-ia/acoes/${imported.proposal_id}/viabilidade`}>Abrir documento e extração original</Link>
+    </section>
+    {imported.legacy_study_snapshot||study.updated_at>imported.updated_at?<section className="registry-table-panel"><h2>Edições posteriores no simulador</h2><p>Valores atuais do cadastro, incluindo premissas padrão. Eles não são apresentados como extraídos do PDF. Salvar a revisão abaixo preserva os campos do cadastro que você não alterar nesta revisão.</p><details><summary>Conferir valores atuais antes de salvar</summary><dl>{studyFields.map(([k,label])=><div key={k}><dt>{label}</dt><dd>{String((study as unknown as Record<string,unknown>)[k]??'Não informado')}</dd></div>)}</dl></details></section>:null}
+    <FeasibilityReviewForm studyUpdatedAt={study.updated_at} key={`${study.id}:${imported.revision}`} proposalId={imported.proposal_id} studyId={study.id} revision={imported.revision} initial={importedData} canConfirm={editable}/>
+  </AppShell>;
   const calculated = study.status === "converted" && study.approved_metrics
     ? { ...study.approved_metrics, cashflow: study.approved_cashflow ?? [] }
     : calculateFeasibility(study, unitTypes, { constructionAreas, salesVelocities });
@@ -120,7 +139,6 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
         <a href="#fluxo">Fluxo</a>
       </nav>
 
-      {imported && importedData ? <section className="registry-table-panel"><h2>Estudo importado · dados declarados no documento</h2><p>Origem: {imported.source_file}. Cadastrado em rascunho, associado ao empreendimento existente. O baseline aprovado permanece preservado.</p><div className="registry-form-grid">{reportedFields.map(([key,label,type])=><div key={key}><span>{label}</span><strong style={{display:"block"}}>{importedData.reported[key] == null ? "Não informado" : type === "date" ? String(importedData.reported[key]) : ["vgv","total_cost","profit"].includes(key) ? money(importedData.reported[key]) : number(importedData.reported[key])}</strong></div>)}</div><Link className="elos-button" href={`/elos-ia/acoes/${imported.proposal_id}/viabilidade`}>Documento, revisão e memória de importação</Link><details><summary>Premissas não preenchidas pela importação</summary><p>{studyFields.filter(([key])=>!imported.applied_fields?.includes(key)).map(([,label])=>label).join(" · ")}</p><p>Estas premissas usam o comportamento padrão do simulador quando exigidas pelo cadastro. Não foram extraídas do documento. Linhas incompletas e outros dados estão preservados na memória de importação.</p></details><div className="auth-message warning"><strong>Indicadores abaixo são uma simulação com as premissas atuais.</strong> Revise as premissas faltantes antes de utilizar os resultados para decisões. Eles podem divergir dos totais declarados acima.</div></section> : null}
       <section className="feasibility-kpis" id="resumo" aria-label="Resumo executivo da viabilidade">
         <article className="feasibility-kpi-primary"><span>VGV disponível</span><strong>{money(calculated.available_vgv)}</strong><small>{calculated.available_units} unidade(s) comercializável(is)</small></article>
         <article className={`feasibility-kpi-primary ${Number(calculated.profit) >= 0 ? "positive" : "danger"}`}><span>Lucro projetado</span><strong>{money(calculated.profit)}</strong><small>após todos os custos estimados</small></article>

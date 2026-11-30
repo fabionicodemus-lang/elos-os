@@ -6,3 +6,6 @@ export function normalizeFeasibilityImport(input:unknown):FeasibilityImport;
 export function feasibilityImportWarnings(input:FeasibilityImport):string[];
 
 export function isFeasibilityImportRequest(question:unknown,names?:string[]):boolean;
+
+export function resolveFeasibilityImport(input:unknown):FeasibilityImport;
+export function feasibilityImportCoverage(input:unknown):{unitRows:number;areaRows:number;completeUnits:number;completeAreas:number;pendingUnits:number;pendingAreas:number};

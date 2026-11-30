@@ -26,3 +26,12 @@ Testes PostgreSQL/PGlite usam empresas e documentos fictícios: ausência de esc
 `node --test lib/elos-ia/*.test.mjs tests/commercial/*.test.mjs`
 
 Interface verificada com formulário real e dados fictícios em desktop/mobile. A leitura real de cada PDF depende de sua legibilidade e do provedor de IA existente. O screenshot enviado para esta tarefa mostra a tentativa anterior, não contém o PDF completo; nenhum estudo comercial real foi confirmado durante a implementação.
+
+
+## Correção de linhas parciais (30/11/2026)
+
+A confirmação mantém todas as tipologias/áreas, usando SQL NULL para valores desconhecidos. O documento importado possui editor próprio na página do estudo; os indicadores do simulador legado não são executados sobre premissas ausentes. Preços por unidade e custos totais de uma linha podem ser mapeados aritmeticamente quando sua área é conhecida, sem escolher fases de venda nem inferir alíquotas.
+
+A migration `20261130150000_ai_feasibility_partial_rows.sql` recupera coleções originalmente omitidas somente quando ambas continuam vazias. Não altera premissas do estudo e conserva snapshot de edições posteriores. Revisões autenticadas usam versão e timestamp, guardam o payload anterior e não sobrescrevem um campo do simulador se o usuário não o alterou na revisão do documento. Mudanças concorrentes nas coleções bloqueiam a substituição. Nenhuma RPC usa conta de outra empresa nem modifica baseline aprovado.
+
+Configuração opcional de documentos: `ELOS_IA_DOCUMENT_MODEL` e `ELOS_IA_DOCUMENT_REASONING_EFFORT`; ausentes, usam o modelo/nível vigente. Para um modelo diferente, tarifas específicas `ELOS_IA_DOCUMENT_{INPUT,CACHED_INPUT,OUTPUT}_USD_PER_1M` ou tabela Standard do código, sem herdar tarifas do modelo comum. Não ativado automaticamente; consultar `ai-model-study-2026-11-30.md` e avaliar qualidade/latência/cotas.
