@@ -1,5 +1,6 @@
 // Elos IA — orquestração de uma pergunta (somente servidor).
 import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
+import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS } from "./feasibility-chat.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
 import { runAgentTurn, trimHistory, emptyUsage, type AgentUsage, type AgentToolTrace } from "./agent-loop.mjs";
 import { getRoutedElosIaConfig, type ElosIaConfig } from "./config";
@@ -89,7 +90,7 @@ async function loadTurnActions(access:ElosIaAccess,turnId:string):Promise<ElosIa
   }));
 }
 
-export async function answerElosIaQuestion(input: { persona: unknown; question: unknown; routingQuestion?:unknown; history: unknown; attachments?:unknown }): Promise<ElosIaAnswer> {
+export async function answerElosIaQuestion(input: { persona: unknown; question: unknown; routingQuestion?:unknown; history: unknown; attachments?:unknown; feasibilityProposalId?:unknown }): Promise<ElosIaAnswer> {
   const startedAt = Date.now();
   const access = await resolveElosIaAccess();
   const { workspace } = access;
@@ -107,6 +108,33 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
 
   let usageSnapshot;
   try{usageSnapshot=await loadElosIaUsage(workspace.companyId,workspace.userId);}catch(error){console.error("[elos-ia]",error);return {ok:false,status:503,error:"Não foi possível conferir a cota do Elos IA agora. Tente novamente em instantes."};}
+  const proposalId=typeof input.feasibilityProposalId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.feasibilityProposalId)?input.feasibilityProposalId:null;
+  if(!attachmentInputs.length&&isFeasibilityChecklistQuestion(input.routingQuestion??question,Boolean(proposalId))){
+    if(!access.can("commercial.incorporation.view"))return {ok:false,status:403,error:"Você não tem permissão para consultar estudos de viabilidade."};
+    const reply=(text:string,actions:ElosIaActionView[]=[]):ElosIaAnswer=>({ok:true,text,persona:persona.key,consultas:[{nome:"Estudo de viabilidade salvo",ok:actions.length>0}],quota:quotaView(config,usageSnapshot),actions,visuals:[]});
+    if(!workspace.projectId)return reply("Selecione o empreendimento do estudo para consultar as pendências.");
+    let query=workspace.supabase.from("ai_action_proposals").select("id,action_type,title,summary,payload,preview,status,required_permission,created_at,expires_at")
+      .eq("company_id",workspace.companyId).eq("project_id",workspace.projectId).eq("created_by",workspace.userId)
+      .eq("action_type","commercial_feasibility_import").in("status",["pending_review","executed"]);
+    if(proposalId)query=query.eq("id",proposalId);
+    const {data,error}=await query.order("created_at",{ascending:false}).limit(proposalId?1:2);
+    if(error)return {ok:false,status:503,error:"Não foi possível consultar o estudo salvo. Tente novamente."};
+    if(!data?.length)return reply("Não localizei uma preparação sua para o empreendimento selecionado. Abra o estudo em Ações pendentes ou envie o documento.");
+    if(!proposalId&&data.length>1)return reply("Há mais de um estudo preparado para este empreendimento. Abra a conversa em que o cartão do estudo aparece ou selecione o estudo na lista de ações.");
+    const row=data[0];
+    let payload=row.payload;
+    if(row.status==="executed"){
+      const saved=await workspace.supabase.from("commercial_feasibility_imports").select("reviewed_payload").eq("company_id",workspace.companyId).eq("project_id",workspace.projectId).eq("proposal_id",row.id).maybeSingle();
+      if(saved.error||!saved.data)return {ok:false,status:503,error:"Não foi possível ler a última revisão salva do estudo."};
+      payload=saved.data.reviewed_payload;
+    }
+    try{
+      return reply((row.status==="executed"?"**Pendências da última revisão salva do estudo:**":"**Pendências da preparação salva do estudo:**")+"\n\n"+feasibilityChecklist(payload),[{
+        id:row.id,actionType:row.action_type,title:row.title,summary:row.summary,preview:row.preview??{},status:row.status,
+        requiredPermission:row.required_permission,canExecute:access.can(row.required_permission)&&row.status==="pending_review"&&new Date(row.expires_at)>new Date(),createdAt:row.created_at,expiresAt:row.expires_at,
+      }]);
+    }catch{return {ok:false,status:422,error:"O estudo salvo contém dados que precisam de conferência na página de revisão."};}
+  }
   const quota=checkElosIaQuota(config,usageSnapshot);
   if(!quota.allowed)return {ok:false,status:429,error:quota.message,quota:quotaView(config,usageSnapshot)};
 
@@ -132,7 +160,9 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const worksiteTools=elosIaWorksiteToolsForPersona(persona.key);
   const commercialTools=elosIaCommercialToolsForPersona(persona.key);
   let tools=[...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
-  if(actionTools.includes("preparar_estudo_viabilidade") && isFeasibilityImportRequest(question,actionContext.attachmentNames)) {
+  const feasibilityRequest=isFeasibilityImportRequest(question,actionContext.attachmentNames);
+  if(feasibilityRequest&&(!actionTools.includes(FEASIBILITY_TOOL)||!access.can("commercial.incorporation.manage")))return {ok:false,status:403,error:"Você não tem permissão para preparar estudos de viabilidade."};
+  if(feasibilityRequest) {
     tools=tools.filter(tool=>tool.name==="preparar_estudo_viabilidade");
   }
   const userContent=elosIaAttachmentContent(question,registeredAttachments);
@@ -162,7 +192,10 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   };
 
   try{
-    const result=await runAgentTurn({
+    const result=feasibilityRequest?await extractFeasibilityOnce(
+      ()=>createOpenAiResponse({config,instructions:instructions+"\nLeia todas as páginas e preserve os valores e linhas legíveis. Chame apenas preparar_estudo_viabilidade com os dados estruturados. Campos ausentes ficam nulos. Não confirme nem execute o lançamento.",input:[{role:"user",content:userContent}],tools,toolChoice:{type:"function",name:FEASIBILITY_TOOL},timeoutMs:startedAt+FEASIBILITY_TIMEOUT_MS-Date.now(),requestTimeoutMs:FEASIBILITY_TIMEOUT_MS}),
+      runObservedTool
+    ):await runAgentTurn({
       callModel:({input:items,toolChoice})=>createOpenAiResponse({config,instructions,input:items,tools,toolChoice,timeoutMs:startedAt+HARD_DEADLINE_MS-Date.now()}),
       runTool:runObservedTool,
       history:trimHistory(input.history),question,userContent,maxRounds:config.maxRounds,turnTokenBudget:config.turnTokenBudget,deadlineAt:startedAt+ANSWER_DEADLINE_MS,
@@ -186,6 +219,11 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     const usage=partial.usage??emptyUsage();
     console.error("[elos-ia] Falha ao responder:",error);
     const estimatedCostUsd=await record("error",usage,partial.toolTrace??[]);
-    return {ok:false,status:502,error:friendlyOpenAiError(error),quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd)};
+    // If the study was already saved, retain its card even when a later step fails.
+    if(feasibilityRequest){
+      const actions=await loadTurnActions(access,turnId);
+      if(actions.length)return {ok:true,text:"O estudo foi preparado e salvo para revisão. Abra o cartão para conferir os dados.",persona:persona.key,consultas:[{nome:toolLabel(FEASIBILITY_TOOL),ok:true}],quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd),actions,visuals:[]};
+    }
+    return {ok:false,status:502,error:feasibilityRequest?"Não foi possível concluir a leitura do documento. O arquivo pode ser reenviado; nenhuma confirmação automática foi efetuada.":friendlyOpenAiError(error),quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd)};
   }
 }

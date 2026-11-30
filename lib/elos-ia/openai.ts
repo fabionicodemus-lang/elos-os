@@ -30,14 +30,16 @@ export async function createOpenAiResponse({
   tools,
   toolChoice,
   timeoutMs = OPENAI_REQUEST_TIMEOUT_MS,
+  requestTimeoutMs = OPENAI_REQUEST_TIMEOUT_MS,
 }: {
   config: ElosIaConfig;
   instructions: string;
   input: ResponsesItem[];
   tools: unknown[];
-  toolChoice: "auto" | "none";
+  toolChoice: "auto" | "none" | {type:"function";name:string};
   /** Tempo máximo desta chamada; o servidor reduz conforme o prazo da pergunta. */
   timeoutMs?: number;
+  requestTimeoutMs?: number;
 }): Promise<ResponsesApiResult> {
   if (timeoutMs < 1_000) throw new OpenAiRequestError("Não sobrou tempo para concluir a resposta.", 0, "timeout");
   const body = {
@@ -46,7 +48,7 @@ export async function createOpenAiResponse({
     input,
     tools,
     tool_choice: toolChoice,
-    parallel_tool_calls: true,
+    parallel_tool_calls: typeof toolChoice==="string",
     max_output_tokens: config.maxOutputTokens,
     reasoning: { effort: config.reasoningEffort },
     store: false,
@@ -59,7 +61,7 @@ export async function createOpenAiResponse({
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(Math.min(timeoutMs, OPENAI_REQUEST_TIMEOUT_MS)),
+      signal: AbortSignal.timeout(Math.min(timeoutMs, requestTimeoutMs)),
       cache: "no-store",
     });
   } catch (error) {
