@@ -3,7 +3,7 @@ import { answerElosIaQuestion } from "@/lib/elos-ia/server";
 import { getElosIaConfig } from "@/lib/elos-ia/config";
 import { createClient } from "@/lib/supabase/server";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 function json(body: Record<string, unknown>, status = 200) { return NextResponse.json(body, { status, headers: { "cache-control": "no-store" } }); }
 function sameHost(origin: string, host: string) { try { return new URL(origin).host === host.split(",")[0].trim(); } catch { return false; } }
 function cleanText(value:unknown,max=180){return typeof value==="string"?value.replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,max):"";}
@@ -36,10 +36,10 @@ export async function POST(request: NextRequest) {
   const { data: authData, error: authError } = await supabase.auth.getClaims();
   if (authError || typeof authData?.claims?.sub !== "string") return json({ ok: false, error: "Sua sessão expirou. Entre novamente no Elos OS." }, 401);
 
-  const body = (await request.json().catch(() => null)) as { persona?: unknown; question?: unknown; history?: unknown; attachments?:unknown; pageContext?:unknown } | null;
+  const body = (await request.json().catch(() => null)) as { persona?: unknown; question?: unknown; history?: unknown; attachments?:unknown; pageContext?:unknown; feasibilityProposalId?:unknown } | null;
   if (!body || typeof body !== "object") return json({ ok: false, error: "Formato de requisição inválido." }, 400);
 
-  const answer = await answerElosIaQuestion({ persona: body.persona, question: contextualQuestion(body.question,body.pageContext),routingQuestion:body.question, history: body.history, attachments:body.attachments });
+  const answer = await answerElosIaQuestion({ persona: body.persona, question: contextualQuestion(body.question,body.pageContext),routingQuestion:body.question, history: body.history, attachments:body.attachments,feasibilityProposalId:body.feasibilityProposalId });
   if (!answer.ok) return json({ ok: false, error: answer.error, quota: answer.quota ?? null }, answer.status);
   return json(answer);
 }

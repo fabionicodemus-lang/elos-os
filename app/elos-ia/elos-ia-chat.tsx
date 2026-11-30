@@ -85,15 +85,16 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
   async function send(value:string){
     const question=value.trim();if(!question||busy||!canType||!persona)return;
     const key=persona.key;const selected=[...files];const history=(threads[key]??[]).filter((m)=>!m.error).map(({role,content})=>({role,content}));
+    const feasibilityProposalId=(threads[key]??[]).flatMap(m=>m.actions??[]).filter(a=>a.actionType==="commercial_feasibility_import"&&["pending_review","executed"].includes(a.status)).at(-1)?.id;
     setPendingPersona(key);onBusyChange?.(true);setFileError(null);
     try{
       const attachments=await uploadFiles(selected);
       append(key,{id:nextId(),role:"user",content:question,attachments:selected.map((file)=>file.name)});setDraft("");setFiles([]);
-      const response=await fetch("/api/elos-ia/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({persona:key,question,history,attachments,pageContext})});
+      const response=await fetch("/api/elos-ia/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({persona:key,question,history,attachments,pageContext,feasibilityProposalId})});
       const payload=await response.json().catch(()=>null) as ChatResponse|null;if(payload?.quota)setQuota(payload.quota);
-      if(!response.ok||!payload?.ok||typeof payload.text!=="string")append(key,{id:nextId(),role:"assistant",error:true,content:payload?.error??"O Elos IA não conseguiu responder agora. Tente novamente."});
+      if(!response.ok||!payload?.ok||typeof payload.text!=="string"){append(key,{id:nextId(),role:"assistant",error:true,content:payload?.error??"O Elos IA não conseguiu responder agora. Tente novamente."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
       else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],visuals:sanitizeElosIaVisuals(payload.visuals)});
-    }catch(error){append(key,{id:nextId(),role:"assistant",error:true,content:error instanceof Error?error.message:"Sem conexão com o Elos OS."});}
+    }catch(error){append(key,{id:nextId(),role:"assistant",error:true,content:error instanceof Error?error.message:"Sem conexão com o Elos OS."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
     finally{setPendingPersona(null);onBusyChange?.(false);}
   }
 
