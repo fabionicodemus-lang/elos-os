@@ -25,6 +25,11 @@ export async function POST(request: Request) {
     if (control.operation !== 'prepare' && control.operation !== 'promote') throw new ImportRequestError('Etapa de migração inválida.');
     const run = await workspace.supabase.from('eobra_migration_runs').select('id,source_storage_path').eq('id', control.run_id).eq('company_id', workspace.companyId).maybeSingle();
     if (run.error || !run.data) throw new ImportRequestError('A coleta não está disponível na empresa selecionada.', 404);
+    // Preparing/promoting an authorized batch is active work, even when the
+    // user is waiting instead of moving the mouse. Never revive an expired session.
+    const activity = await workspace.supabase.rpc('sync_app_session_activity', { p_activity: true });
+    if (activity.error || !activity.data) throw new ImportRequestError('Não foi possível verificar a sessão. O progresso anterior foi preservado.', 503);
+    if (activity.data.status !== 'active') throw new ImportRequestError('Sua sessão encerrou. Entre novamente para retomar do ponto salvo.', 401);
     const before = await workspace.supabase.rpc('eobra_snapshot_progress', { p_run_id: control.run_id });
     if (before.error || !before.data) throw new ImportRequestError(batchError(before.error), 400);
     const progress = before.data as Progress;
