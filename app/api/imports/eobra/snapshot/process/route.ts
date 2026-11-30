@@ -4,6 +4,7 @@ import { assertImportOrigin, getImportWorkspace, ImportRequestError, safeImportD
 import { readSnapshotControl } from '@/lib/eobra-import/snapshot-request.mjs';
 import { isUuid } from '@/lib/eobra-import/resolution.mjs';
 import { loadEobraSnapshotPart } from '@/lib/eobra-import/snapshot-server';
+import { promoteSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -41,7 +42,9 @@ export async function POST(request: Request) {
     } else if (progress.next_step === 'promote') {
       if (typeof control.preview_hash !== 'string' || !/^[a-f0-9]{64}$/.test(control.preview_hash)) throw new ImportRequestError('A revisão mudou. Atualize a página antes de importar.', 409);
       if (progress.status === 'ready' && control.confirm_review !== true) throw new ImportRequestError('Confira a revisão antes de iniciar a importação.');
-      result = await workspace.supabase.rpc('promote_eobra_snapshot_chunk', { p_run_id: control.run_id, p_preview_hash: control.preview_hash, p_limit: 10 });
+      result = await promoteSnapshotBatch((limit: number) => workspace.supabase.rpc('promote_eobra_snapshot_chunk', {
+        p_run_id: control.run_id, p_preview_hash: control.preview_hash, p_limit: limit,
+      }));
     } else if (progress.status === 'building') {
       throw new ImportRequestError('Conclua a preparação e confira a revisão antes de importar.', 409);
     }
