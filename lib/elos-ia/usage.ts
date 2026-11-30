@@ -7,12 +7,10 @@
 //   4. por custo      -> teto mensal em USD por empresa (padrão US$ 20)
 // Além delas, vale o limite de gastos configurado na própria conta/projeto da OpenAI.
 
-import type { resolveActiveWorkspace } from "@/lib/workspace";
+import { createAuthAdminClient } from "@/lib/supabase/admin";
 import type { AgentUsage } from "./agent-loop.mjs";
 import type { ElosIaConfig } from "./config";
 import { estimateMaxQuestionCostUsd, estimateUsageCostUsd } from "./usage-cost.mjs";
-
-type SupabaseClientLike = Awaited<ReturnType<typeof resolveActiveWorkspace>>["supabase"];
 
 export type ElosIaUsageSnapshot = {
   /** false enquanto a migration 0091 não foi aplicada: sem registro, sem cota. */
@@ -26,14 +24,8 @@ export type ElosIaUsageSnapshot = {
 };
 
 export type ElosIaQuotaView = {
-  tracking: boolean;
-  costTracking: boolean;
-  userTokensToday: number;
-  dailyUserTokens: number;
-  companyTokensMonth: number;
-  monthlyCompanyTokens: number;
-  companyUsdMonth: number;
-  monthlyCompanyUsd: number;
+  dailyBlocked: boolean;
+  monthlyBlocked: boolean;
 };
 
 // Códigos do PostgREST/Postgres para "função ou tabela não existe".
@@ -49,10 +41,10 @@ function conservativeCostFromTokens(config: ElosIaConfig, tokens: number) {
   return Math.max(0, tokens) * rate / 1_000_000;
 }
 
-export async function loadElosIaUsage(supabase: SupabaseClientLike, companyId: string): Promise<ElosIaUsageSnapshot> {
-  const { data, error } = await supabase.rpc("ai_usage_totals", { p_company_id: companyId });
+// Callers resolve the authenticated workspace before invoking this server function.
+export async function loadElosIaUsage(companyId: string,userId:string): Promise<ElosIaUsageSnapshot> {
+  const { data, error } = await createAuthAdminClient().rpc("ai_usage_totals_with_cost", { p_company_id: companyId,p_user_id:userId });
   if (error) {
-    if (notInstalled(error)) return { tracking: false, costTracking: false, userTokensToday: 0, companyTokensMonth: 0, companyUsdMonth: 0, companyUsdLimit: null };
     throw new Error(`Não foi possível conferir a cota do Elos IA: ${error.message}`);
   }
   const row = (Array.isArray(data) ? data[0] : data) as {
@@ -62,6 +54,7 @@ export async function loadElosIaUsage(supabase: SupabaseClientLike, companyId: s
     company_usd_limit?: number | string;
   } | null;
   const costTracking = row?.company_cost_usd_month !== undefined && row?.company_usd_limit !== undefined;
+  if(!costTracking)throw new Error("Medição de custos indisponível.");
   return {
     tracking: true,
     costTracking,
@@ -96,7 +89,7 @@ export function checkElosIaQuota(config: ElosIaConfig, usage: ElosIaUsageSnapsho
     // Reserva conservadora do pior caso da próxima pergunta para não começar uma
     // chamada que possa ultrapassar o teto mensal.
     if (currentUsd >= usdLimit || currentUsd + reservationUsd > usdLimit) {
-      return { allowed: false, message: `A empresa atingiu o limite mensal de US$ ${usdLimit.toFixed(2)} do Elos IA. O acesso é renovado no próximo mês.` };
+      return { allowed: false, message: "O limite mensal de uso do Elos IA foi atingido. Fale com o administrador da plataforma." };
     }
   }
   return { allowed: true };
@@ -104,14 +97,9 @@ export function checkElosIaQuota(config: ElosIaConfig, usage: ElosIaUsageSnapsho
 
 export function quotaView(config: ElosIaConfig, usage: ElosIaUsageSnapshot, addedTokens = 0, addedUsd = 0): ElosIaQuotaView {
   return {
-    tracking: usage.tracking,
-    costTracking: usage.costTracking,
-    userTokensToday: usage.userTokensToday + addedTokens,
-    dailyUserTokens: config.dailyUserTokens,
-    companyTokensMonth: usage.companyTokensMonth + addedTokens,
-    monthlyCompanyTokens: config.monthlyCompanyTokens,
-    companyUsdMonth: resolvedUsdUsage(config, usage) + addedUsd,
-    monthlyCompanyUsd: resolvedUsdLimit(config, usage),
+    dailyBlocked: config.dailyUserTokens>0&&usage.userTokensToday+addedTokens>=config.dailyUserTokens,
+    monthlyBlocked: (config.monthlyCompanyTokens>0&&usage.companyTokensMonth+addedTokens>=config.monthlyCompanyTokens)||
+      (resolvedUsdLimit(config,usage)>0&&resolvedUsdUsage(config,usage)+addedUsd>=resolvedUsdLimit(config,usage)),
   };
 }
 
@@ -119,7 +107,7 @@ export function estimateElosIaUsageCost(config: ElosIaConfig, usage: AgentUsage)
   return estimateUsageCostUsd(usage, config.rates);
 }
 
-export async function recordElosIaUsage(supabase: SupabaseClientLike, entry: {
+export async function recordElosIaUsage(entry: {
   companyId: string;
   projectId: string | null;
   userId: string;
@@ -148,13 +136,7 @@ export async function recordElosIaUsage(supabase: SupabaseClientLike, entry: {
     duration_ms: Math.max(0, Math.round(entry.durationMs)),
     estimated_cost_usd: Math.max(0, entry.estimatedCostUsd),
   };
-  let { error } = await supabase.from("ai_usage_log").insert(row);
-  // Compatibilidade durante o deploy: se a coluna nova ainda não estiver no
-  // schema cache, registra os tokens mesmo assim. A cota antiga continua ativa.
-  if (error && /estimated_cost_usd|schema cache|column/i.test(error.message ?? "")) {
-    const { estimated_cost_usd: _ignored, ...legacyRow } = row;
-    ({ error } = await supabase.from("ai_usage_log").insert(legacyRow));
-  }
+  const { error } = await createAuthAdminClient().from("ai_usage_log").insert(row);
   if (error && !notInstalled(error)) {
     console.error("[elos-ia] Falha ao registrar o consumo:", error.message);
   }

@@ -4,6 +4,8 @@ on:
     paths:
       - 'lib/elos-ia/**'
       - 'app/elos-ia/**'
+      - 'app/plataforma/consumo-ia/**'
+      - 'supabase/migrations/*ai_usage*.sql'
       - 'app/comercial/incorporacao/viabilidade/**'
       - 'supabase/migrations/*ai_feasibility*.sql'
       - 'lib/commercial/feasibility.mjs'

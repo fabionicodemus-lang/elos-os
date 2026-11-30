@@ -8,7 +8,7 @@ import { ElosIaActionCard,type ElosIaClientAction } from "./elos-ia-action-card"
 
 export type ElosIaChatPersona={key:string;label:string;tagline:string;pilotNote:string|null;suggestions:string[];sources:Array<{label:string;available:boolean}>};
 export type ElosIaPageContext={pathname?:string|null;module?:string|null;screen?:string|null;eyebrow?:string|null;activeProjectLabel?:string|null};
-type Quota={tracking:boolean;costTracking:boolean;userTokensToday:number;dailyUserTokens:number;companyTokensMonth:number;monthlyCompanyTokens:number;companyUsdMonth:number;monthlyCompanyUsd:number};
+type Quota={dailyBlocked:boolean;monthlyBlocked:boolean};
 type ChatMessage={id:string;role:"user"|"assistant";content:string;error?:boolean;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;attachments?:string[];actions?:ElosIaClientAction[];visuals?:ElosIaVisual[]};
 type ChatResponse={ok?:boolean;text?:string;error?:string;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;quota?:Quota|null;actions?:ElosIaClientAction[];visuals?:unknown};
 type UploadedAttachment={path:string;fileName:string;mimeType:string;size:number};
@@ -17,8 +17,6 @@ type StoredChat={personaKey?:string;threads?:Record<string,ChatMessage[]>};
 const MAX_FILES=3,MAX_FILE_BYTES=15*1024*1024,MAX_TOTAL_BYTES=25*1024*1024;
 const EMPTY_MESSAGES:ChatMessage[]=[];
 const ACCEPT=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.csv,.txt,.doc,.docx";
-function tokenLabel(value:number){if(value>=1_000_000)return `${(value/1_000_000).toLocaleString("pt-BR",{maximumFractionDigits:1})} mi`;if(value>=1_000)return `${(value/1_000).toLocaleString("pt-BR",{maximumFractionDigits:1})} mil`;return value.toLocaleString("pt-BR");}
-function usdLabel(value:number){return `US$ ${Number(value||0).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;}
 function uniqueSources(consultas:Array<{nome:string;ok:boolean}>){const map=new Map<string,boolean>();for(const c of consultas)map.set(c.nome,(map.get(c.nome)??true)&&c.ok);return [...map.entries()].map(([nome,ok])=>({nome,ok}));}
 function safeName(value:string){return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9._-]+/g,"-").replace(/-+/g,"-").slice(-150)||"arquivo";}
 function inferMime(file:File){if(file.type)return file.type;const ext=file.name.toLowerCase().split(".").pop();return ({pdf:"application/pdf",jpg:"image/jpeg",jpeg:"image/jpeg",png:"image/png",webp:"image/webp",xlsx:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",xls:"application/vnd.ms-excel",csv:"text/csv",txt:"text/plain",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",doc:"application/msword"} as Record<string,string>)[ext??""]??"application/octet-stream";}
@@ -41,7 +39,7 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
   const [pendingPersona,setPendingPersona]=useState<string|null>(null);const [quota,setQuota]=useState(initialQuota);
   const bottomRef=useRef<HTMLDivElement|null>(null);const lastMessageRef=useRef<HTMLElement|null>(null);const fileRef=useRef<HTMLInputElement|null>(null);
   const persona=personas.find((p)=>p.key===personaKey)??personas[0];const messages=threads[personaKey]??EMPTY_MESSAGES;const waiting=pendingPersona===personaKey;const busy=pendingPersona!==null;
-  const dailyUsedUp=quota.tracking&&quota.dailyUserTokens>0&&quota.userTokensToday>=quota.dailyUserTokens;const monthlyUsdUsedUp=quota.tracking&&quota.monthlyCompanyUsd>0&&quota.companyUsdMonth>=quota.monthlyCompanyUsd;const canType=configured&&!dailyUsedUp&&!monthlyUsdUsedUp;const dailyPercent=quota.dailyUserTokens>0?Math.min(100,quota.userTokensToday/quota.dailyUserTokens*100):0;
+  const dailyUsedUp=quota.dailyBlocked;const monthlyUsdUsedUp=quota.monthlyBlocked;const canType=configured&&!dailyUsedUp&&!monthlyUsdUsedUp;
 
   useEffect(()=>{const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;const last=messages[messages.length-1];const target=last?.role==="assistant"&&!waiting?lastMessageRef.current:bottomRef.current;target?.scrollIntoView({block:last?.role==="assistant"&&!waiting?"start":"end",behavior:reducedMotion?"instant":"smooth"});},[messages,waiting]);
   useEffect(()=>{
@@ -94,14 +92,14 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
       const response=await fetch("/api/elos-ia/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({persona:key,question,history,attachments,pageContext})});
       const payload=await response.json().catch(()=>null) as ChatResponse|null;if(payload?.quota)setQuota(payload.quota);
       if(!response.ok||!payload?.ok||typeof payload.text!=="string")append(key,{id:nextId(),role:"assistant",error:true,content:payload?.error??"O Elos IA não conseguiu responder agora. Tente novamente."});
-      else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],tokens:payload.tokens??0,actions:payload.actions??[],visuals:sanitizeElosIaVisuals(payload.visuals)});
+      else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],visuals:sanitizeElosIaVisuals(payload.visuals)});
     }catch(error){append(key,{id:nextId(),role:"assistant",error:true,content:error instanceof Error?error.message:"Sem conexão com o Elos OS."});}
     finally{setPendingPersona(null);onBusyChange?.(false);}
   }
 
   function onKeyDown(event:KeyboardEvent<HTMLTextAreaElement>){if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void send(draft);}}
   if(!persona)return null;
-  const placeholder=monthlyUsdUsedUp?`Limite mensal da empresa atingido (${usdLabel(quota.monthlyCompanyUsd)}).`:dailyUsedUp?"Cota diária atingida. Ela é renovada à meia-noite.":compact?"Pergunte sobre a tela atual…":`Pergunte ou envie um documento como ${persona.label}…`;
+  const placeholder=monthlyUsdUsedUp?"O limite mensal de uso foi atingido.":dailyUsedUp?"Limite diário atingido. Tente amanhã.":compact?"Pergunte sobre a tela atual…":`Pergunte ou envie um documento como ${persona.label}…`;
 
   return <div className={`elos-ia ${compact?"compact":""}`}>
     {!configured?<div className="auth-message error workspace-message">O Elos IA ainda não está ativo: falta configurar a chave da OpenAI no servidor.</div>:null}
@@ -115,7 +113,7 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
           {message.role==="assistant"&&!message.error?<ElosIaAnswer text={message.content} visuals={message.visuals}/>:<p>{message.content}</p>}
           {message.attachments?.length?<div className="elos-ia-message-files">{message.attachments.map((name)=><span key={name}>📎 {name}</span>)}</div>:null}
           {message.actions?.map((action)=><ElosIaActionCard key={action.id} action={action} onChange={(next)=>replaceAction(personaKey,message.id,next)}/>) }
-          {message.role==="assistant"&&!message.error?<footer>{uniqueSources(message.consultas??[]).length?<><span>Usou</span>{uniqueSources(message.consultas??[]).map((c)=><span key={c.nome} className={`elos-ia-chip ${c.ok?"":"off"}`}>{c.nome}</span>)}</>:<span>Respondeu sem ferramentas</span>}{message.tokens?<span className="elos-ia-tokens">{tokenLabel(message.tokens)} tokens</span>:null}</footer>:null}
+          {message.role==="assistant"&&!message.error?<footer>{uniqueSources(message.consultas??[]).length?<><span>Usou</span>{uniqueSources(message.consultas??[]).map((c)=><span key={c.nome} className={`elos-ia-chip ${c.ok?"":"off"}`}>{c.nome}</span>)}</>:<span>Respondeu sem ferramentas</span>}</footer>:null}
         </article>)}
         {waiting?<article className="elos-ia-message assistant waiting"><p>Lendo dados e documentos<span className="elos-ia-dots" aria-hidden="true"><i/><i/><i/></span></p></article>:null}<div ref={bottomRef}/>
       </div>
@@ -124,7 +122,7 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
         {fileError?<div className="elos-ia-file-error">{fileError}</div>:null}
         <div className="elos-ia-composer-row"><button type="button" className="elos-button elos-ia-attach" disabled={!canType||busy} onClick={()=>fileRef.current?.click()}>+ Arquivo</button><input ref={fileRef} type="file" multiple accept={ACCEPT} hidden onChange={chooseFiles}/><textarea value={draft} onChange={(event)=>setDraft(event.target.value.slice(0,maxQuestionChars))} onKeyDown={onKeyDown} rows={2} placeholder={placeholder} aria-label="Pergunta para o Elos IA" disabled={!canType}/><button type="submit" className="elos-button primary" disabled={!canType||busy||!draft.trim()}>{busy?"Aguarde…":"Enviar"}</button></div>
       </form>
-      <footer className="elos-ia-card-foot">{quota.tracking?<div className="elos-ia-quota" title={`Empresa no mês: ${tokenLabel(quota.companyTokensMonth)} de ${tokenLabel(quota.monthlyCompanyTokens)} tokens · ${usdLabel(quota.companyUsdMonth)} de ${usdLabel(quota.monthlyCompanyUsd)}`}><span>Seu uso hoje: {tokenLabel(quota.userTokensToday)} de {tokenLabel(quota.dailyUserTokens)} tokens</span><span>Empresa: {usdLabel(quota.companyUsdMonth)} / {usdLabel(quota.monthlyCompanyUsd)} no mês{quota.costTracking?"":" (estimativa conservadora)"}</span><span className="elos-ia-quota-bar" aria-hidden="true"><i style={{width:`${dailyPercent}%`}}/></span></div>:<span>Cota diária ainda não ativada.</span>}<span>Até 3 arquivos · 15 MB cada · PDF, foto, Excel, Word, CSV ou TXT</span></footer>
+      <footer className="elos-ia-card-foot"><span>Até 3 arquivos · 15 MB cada · PDF, foto, Excel, Word, CSV ou TXT</span></footer>
     </section>
   </div>;
 }

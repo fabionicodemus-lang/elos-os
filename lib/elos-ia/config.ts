@@ -4,6 +4,7 @@
 // Vercel. Nada daqui é enviado ao navegador.
 
 import { defaultRatesForModel } from "./usage-cost.mjs";
+import { MODEL_PROFILES, type ModelProfile } from "./model-routing.mjs";
 
 export type ElosIaConfig = {
   apiKey: string;
@@ -77,4 +78,11 @@ export function getElosIaConfig(options: { hasAttachments?: boolean } = {}): Elo
 
 export function isElosIaConfigured() {
   return Boolean(cleanValue(process.env.OPENAI_API_KEY));
+}
+
+export function getRoutedElosIaConfig(profile: ModelProfile): ElosIaConfig {
+  const base = getElosIaConfig();
+  const selected = MODEL_PROFILES[profile];
+  return { ...base, model: selected.model, reasoningEffort: selected.effort,
+    rates: defaultRatesForModel(selected.model) };
 }
