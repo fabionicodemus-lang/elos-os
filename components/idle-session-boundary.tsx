@@ -1,11 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { createIdleSession, idleSessionId } from "@/lib/auth/idle-session.mjs";
 import { logoutInactiveSession } from "@/app/login/idle-actions";
 
 export function IdleSessionBoundary({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  // The login/recovery page must not monitor the previous session or issue
+  // sign-out requests while the user is creating a new authenticated session.
+  // Unmounting also disposes timers/subscriptions from the protected page.
+  if (pathname === "/login") return <>{children}</>;
+  return <AuthenticatedIdleSessionBoundary>{children}</AuthenticatedIdleSessionBoundary>;
+}
+
+function AuthenticatedIdleSessionBoundary({ children }: { children: ReactNode }) {
   const [locked, setLocked] = useState(false);
   const [warning, setWarning] = useState(false);
   const [remaining, setRemaining] = useState(120);
