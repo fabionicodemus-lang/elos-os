@@ -50,13 +50,16 @@ function decimal(value: string | undefined, fallback: number, min: number, max: 
 
 export const ELOS_IA_DEFAULT_MODEL = "gpt-6-luna";
 
-export function getElosIaConfig(): ElosIaConfig {
-  const model = cleanValue(process.env.ELOS_IA_MODEL) || ELOS_IA_DEFAULT_MODEL;
+export function getElosIaConfig(options: { hasAttachments?: boolean } = {}): ElosIaConfig {
+  const baseModel = cleanValue(process.env.ELOS_IA_MODEL) || ELOS_IA_DEFAULT_MODEL;
+  const documentModel = options.hasAttachments ? cleanValue(process.env.ELOS_IA_DOCUMENT_MODEL) : '';
+  const model = documentModel || baseModel;
+  const separateRates = Boolean(documentModel && documentModel !== baseModel);
   const defaults = defaultRatesForModel(model);
   return {
     apiKey: cleanValue(process.env.OPENAI_API_KEY),
     model,
-    reasoningEffort: cleanValue(process.env.ELOS_IA_REASONING_EFFORT) || "low",
+    reasoningEffort: (options.hasAttachments ? cleanValue(process.env.ELOS_IA_DOCUMENT_REASONING_EFFORT) : "") || cleanValue(process.env.ELOS_IA_REASONING_EFFORT) || "low",
     maxOutputTokens: integer(process.env.ELOS_IA_MAX_OUTPUT_TOKENS, 16_000, 500, 64_000),
     maxRounds: integer(process.env.ELOS_IA_MAX_ROUNDS, 4, 1, 8),
     turnTokenBudget: integer(process.env.ELOS_IA_TURN_TOKEN_BUDGET, 60_000, 5_000, 1_000_000),
@@ -64,9 +67,9 @@ export function getElosIaConfig(): ElosIaConfig {
     monthlyCompanyTokens: integer(process.env.ELOS_IA_MONTHLY_TOKENS_PER_COMPANY, 5_000_000, 0, 1_000_000_000),
     monthlyCompanyUsdDefault: decimal(process.env.ELOS_IA_MONTHLY_USD_PER_COMPANY, 20, 0, 100_000),
     rates: {
-      input: decimal(process.env.ELOS_IA_INPUT_USD_PER_1M, defaults.input, 0, 1_000),
-      cachedInput: decimal(process.env.ELOS_IA_CACHED_INPUT_USD_PER_1M, defaults.cachedInput, 0, 1_000),
-      output: decimal(process.env.ELOS_IA_OUTPUT_USD_PER_1M, defaults.output, 0, 10_000),
+      input: decimal(separateRates ? process.env.ELOS_IA_DOCUMENT_INPUT_USD_PER_1M : process.env.ELOS_IA_INPUT_USD_PER_1M, defaults.input, 0, 1_000),
+      cachedInput: decimal(separateRates ? process.env.ELOS_IA_DOCUMENT_CACHED_INPUT_USD_PER_1M : process.env.ELOS_IA_CACHED_INPUT_USD_PER_1M, defaults.cachedInput, 0, 1_000),
+      output: decimal(separateRates ? process.env.ELOS_IA_DOCUMENT_OUTPUT_USD_PER_1M : process.env.ELOS_IA_OUTPUT_USD_PER_1M, defaults.output, 0, 10_000),
     },
     maxQuestionChars: 2_000,
   };

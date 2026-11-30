@@ -5,7 +5,8 @@ on:
       - 'lib/elos-ia/**'
       - 'app/elos-ia/**'
       - 'app/comercial/incorporacao/viabilidade/**'
-      - 'supabase/migrations/*ai_feasibility_review.sql'
+      - 'supabase/migrations/*ai_feasibility*.sql'
+      - 'lib/commercial/feasibility.mjs'
       - 'tests/commercial/**'
       - '.github/workflows/ai-feasibility-ci.yml'
 permissions:
