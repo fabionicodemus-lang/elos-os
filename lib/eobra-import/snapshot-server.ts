@@ -2,6 +2,7 @@ import 'server-only';
 
 import { hashEobraValue, inspectEobraSnapshot } from './snapshot.mjs';
 import { inspectEobraPackageManifest, inspectEobraPackagePart } from './package.mjs';
+import { persistEobraSnapshotBundle } from './snapshot-transport.mjs';
 import { getImportWorkspace, ImportRequestError } from './server';
 import { assertSnapshotBundlePath, assertSnapshotPartPath, assertSnapshotPath, MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_PART_BYTES, parseSnapshotProjectMap, SNAPSHOT_BUNDLE_BUCKET, snapshotRequiredPermissions, snapshotStorageBucket } from './snapshot-request.mjs';
 
@@ -43,7 +44,15 @@ export async function loadEobraSnapshot(workspace: Workspace, control: Record<st
     throw new ImportRequestError(inspection.errors?.[0] ?? 'O pacote de migração não contém registros válidos.');
   }
   await requireSnapshotPermissions(workspace, snapshotRequiredPermissions(inspection.records));
-  return { transport: 'single' as const, original, inspection, path };
+  return { transport: 'single' as const, original, inspection, path, byteLength: downloaded.data.size };
+}
+
+/** Keep the UI's single-file workflow, but avoid sending large JSON to one RPC. */
+export async function prepareEobraSnapshotTransport(workspace: Workspace, upload: Awaited<ReturnType<typeof loadEobraSnapshot>>) {
+  if (upload.transport === 'parts' || (upload.byteLength <= 1024 * 1024 && upload.inspection.records.length <= 500)) return upload;
+  await requireSnapshotPermissions(workspace, snapshotRequiredPermissions([{ entity: 'raw_archive' }]));
+  return persistEobraSnapshotBundle({ snapshot: upload.original, sourcePath: upload.path,
+    companyId: workspace.companyId, userId: workspace.userId, storage: workspace.supabase.storage });
 }
 
 /** Read just one immutable part after the caller has authorized the persisted run. */

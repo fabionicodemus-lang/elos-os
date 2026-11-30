@@ -136,6 +136,12 @@ Nenhuma dessas funções cria movimentação bancária. Eventos históricos impo
 
 Uma conta usada por pagamentos históricos pode declarar `status: "unknown"` somente com `status_provenance: "not_exposed_by_source"`. Isso registra a ausência observada de informação, sem escolher `active` ou `inactive`. Nome, moeda, identidade técnica e relações continuam obrigatórios. A conta é conservada em `eobra_source_accounts`; essa declaração não cria nem habilita uma conta em `finance_bank_accounts` e não altera os saldos bancários. A mesma situação não é aceita para pessoas ou outros cadastros operacionais.
 
+### Preparação de JSON único em partes
+
+Arquivos acima de 1 MiB ou 500 registros usam automaticamente o transporte em partes depois da autorização do usuário, da empresa e dos módulos, mantendo a seleção de um único JSON na tela. O original permanece imutável. As partes ficam no mesmo escopo privado de empresa/usuário e usam a identidade do envio original; uma retomada aceita arquivos existentes somente após conferir tamanho e SHA-256. O manifesto é salvo depois de todas as partes, e o banco continua conferindo cada parte e cada registro antes da importação. A divisão conserva todos os valores JSON, os vínculos, a cobertura e o hash global; não altera as regras financeiras.
+
+As chamadas de processamento usam lotes menores para caber no limite de tempo do perfil autenticado. Falhas mantêm o progresso transacional já confirmado, sem relaxar as permissões ou aumentar o tempo limite global do banco.
+
 ## Suporte nativo a parciais e histórico
 
 A migration local `20261126151453_finance_partial_settlements.sql` prepara o modelo e suas leituras. Ela não representa aplicação em produção.
