@@ -34,14 +34,14 @@ export async function POST(request: Request) {
         const part = await loadEobraSnapshotPart(workspace, runId, run.data.source_storage_path, progress.next_part_ordinal);
         result = await workspace.supabase.rpc('append_eobra_snapshot_part', { ...argumentsForRun, p_part_ordinal: part.ordinal, p_json_text: part.jsonText });
       }
-      else if (progress.next_step === 'append') result = await workspace.supabase.rpc('append_eobra_snapshot', { ...argumentsForRun, p_limit: 250 });
+      else if (progress.next_step === 'append') result = await workspace.supabase.rpc('append_eobra_snapshot', { ...argumentsForRun, p_limit: 50 });
       else if (progress.next_step === 'finish_append') result = await workspace.supabase.rpc('finish_eobra_snapshot_append', argumentsForRun);
-      else if (progress.next_step === 'validate') result = await workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: 100 });
+      else if (progress.next_step === 'validate') result = await workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: 25 });
       else if (progress.next_step === 'seal') result = await workspace.supabase.rpc('seal_eobra_snapshot', argumentsForRun);
     } else if (progress.next_step === 'promote') {
       if (typeof control.preview_hash !== 'string' || !/^[a-f0-9]{64}$/.test(control.preview_hash)) throw new ImportRequestError('A revisão mudou. Atualize a página antes de importar.', 409);
       if (progress.status === 'ready' && control.confirm_review !== true) throw new ImportRequestError('Confira a revisão antes de iniciar a importação.');
-      result = await workspace.supabase.rpc('promote_eobra_snapshot_chunk', { p_run_id: control.run_id, p_preview_hash: control.preview_hash, p_limit: 50 });
+      result = await workspace.supabase.rpc('promote_eobra_snapshot_chunk', { p_run_id: control.run_id, p_preview_hash: control.preview_hash, p_limit: 10 });
     } else if (progress.status === 'building') {
       throw new ImportRequestError('Conclua a preparação e confira a revisão antes de importar.', 409);
     }
