@@ -2,7 +2,8 @@
 import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
 import { runAgentTurn, trimHistory, emptyUsage, type AgentUsage, type AgentToolTrace } from "./agent-loop.mjs";
-import { getElosIaConfig, type ElosIaConfig } from "./config";
+import { getRoutedElosIaConfig, type ElosIaConfig } from "./config";
+import { selectModelProfile } from "./model-routing.mjs";
 import { createOpenAiResponse, friendlyOpenAiError } from "./openai";
 import { buildElosIaInstructions, getElosIaPersona, type ElosIaPersonaKey } from "./personas";
 import { elosIaToolLabel, elosIaToolSchemas, runElosIaTool, type ElosIaProject, type ElosIaToolContext } from "./tools";
@@ -26,7 +27,7 @@ export type ElosIaActionView = {
   requiredPermission:string; canExecute:boolean; createdAt:string; expiresAt:string;
 };
 export type ElosIaAnswer =
-  | { ok:true; text:string; persona:ElosIaPersonaKey; consultas:Array<{nome:string;ok:boolean}>; tokens:number; quota:ElosIaQuotaView; actions:ElosIaActionView[]; visuals:ElosIaVisual[] }
+  | { ok:true; text:string; persona:ElosIaPersonaKey; consultas:Array<{nome:string;ok:boolean}>; quota:ElosIaQuotaView; actions:ElosIaActionView[]; visuals:ElosIaVisual[] }
   | { ok:false; status:number; error:string; quota?:ElosIaQuotaView };
 
 export function elosIaToday() {
@@ -88,23 +89,24 @@ async function loadTurnActions(access:ElosIaAccess,turnId:string):Promise<ElosIa
   }));
 }
 
-export async function answerElosIaQuestion(input: { persona: unknown; question: unknown; history: unknown; attachments?:unknown }): Promise<ElosIaAnswer> {
+export async function answerElosIaQuestion(input: { persona: unknown; question: unknown; routingQuestion?:unknown; history: unknown; attachments?:unknown }): Promise<ElosIaAnswer> {
   const startedAt = Date.now();
   const access = await resolveElosIaAccess();
   const { workspace } = access;
   if (!access.allowed) return { ok:false,status:403,error:"Você não tem permissão para usar o Elos IA. Peça o acesso ao administrador da empresa." };
-  const config:ElosIaConfig=getElosIaConfig({hasAttachments:Array.isArray(input.attachments)&&input.attachments.length>0});
-  if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
   const persona=getElosIaPersona(input.persona);
   if(!persona)return {ok:false,status:400,error:"Persona inválida."};
   const question=typeof input.question==="string"?input.question.trim():"";
   if(!question)return {ok:false,status:400,error:"Escreva uma pergunta."};
-  if(question.length>config.maxQuestionChars)return {ok:false,status:400,error:`A pergunta passou de ${config.maxQuestionChars} caracteres. Resuma e envie de novo.`};
   let attachmentInputs;
   try{attachmentInputs=parseElosIaAttachments(input.attachments);}catch(error){return {ok:false,status:400,error:error instanceof Error?error.message:"Revise os anexos."};}
+  const profile=selectModelProfile(input.routingQuestion??question,attachmentInputs.length>0,input.history);
+  const config:ElosIaConfig=getRoutedElosIaConfig(profile);
+  if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
+  if(question.length>config.maxQuestionChars)return {ok:false,status:400,error:`A pergunta passou de ${config.maxQuestionChars} caracteres. Resuma e envie de novo.`};
 
   let usageSnapshot;
-  try{usageSnapshot=await loadElosIaUsage(workspace.supabase,workspace.companyId);}catch(error){console.error("[elos-ia]",error);return {ok:false,status:503,error:"Não foi possível conferir a cota do Elos IA agora. Tente novamente em instantes."};}
+  try{usageSnapshot=await loadElosIaUsage(workspace.companyId,workspace.userId);}catch(error){console.error("[elos-ia]",error);return {ok:false,status:503,error:"Não foi possível conferir a cota do Elos IA agora. Tente novamente em instantes."};}
   const quota=checkElosIaQuota(config,usageSnapshot);
   if(!quota.allowed)return {ok:false,status:429,error:quota.message,quota:quotaView(config,usageSnapshot)};
 
@@ -155,7 +157,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
 
   const record=async(status:"ok"|"incomplete"|"empty"|"error",usage:AgentUsage,trace:AgentToolTrace[])=>{
     const estimatedCostUsd=estimateElosIaUsageCost(config,usage);
-    await recordElosIaUsage(workspace.supabase,{companyId:workspace.companyId,projectId:activeProject?.id??null,userId:workspace.userId,persona:persona.key,model:config.model,status,usage,estimatedCostUsd,toolsUsed:trace.map((item)=>item.name),durationMs:Date.now()-startedAt});
+    await recordElosIaUsage({companyId:workspace.companyId,projectId:activeProject?.id??null,userId:workspace.userId,persona:persona.key,model:config.model,status,usage,estimatedCostUsd,toolsUsed:trace.map((item)=>item.name),durationMs:Date.now()-startedAt});
     return estimatedCostUsd;
   };
 
@@ -178,7 +180,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       today,
       generatedAt:new Date(startedAt).toISOString(),
     });
-    return {ok:true,text:finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),tokens:result.usage.totalTokens,quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals};
+    return {ok:true,text:finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals};
   }catch(error){
     const partial=error as {usage?:AgentUsage;toolTrace?:AgentToolTrace[]};
     const usage=partial.usage??emptyUsage();

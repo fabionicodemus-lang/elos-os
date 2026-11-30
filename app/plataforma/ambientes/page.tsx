@@ -69,6 +69,7 @@ export default async function PlatformEnvironmentsPage({
       eyebrow="Elos OS · Administração global"
       title="Construtoras e Acessos"
       description={`Área exclusiva do administrador da plataforma · ${email}`}
+      actions={<Link className="elos-button" href="/plataforma/consumo-ia">Consumo de IA</Link>}
     >
       {params.success ? <div className={`${styles.message} ${styles.success}`} role="status">{params.success}</div> : null}
       {params.error ? <div className={`${styles.message} ${styles.error}`} role="alert">{params.error}</div> : null}

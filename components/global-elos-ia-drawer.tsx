@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { ElosIaChat, type ElosIaChatPersona, type ElosIaPageContext } from "@/app/elos-ia/elos-ia-chat";
 import { elosIaChatStorageKey } from "@/lib/elos-ia/chat-storage";
 
-type Quota={tracking:boolean;costTracking:boolean;userTokensToday:number;dailyUserTokens:number;companyTokensMonth:number;monthlyCompanyTokens:number;companyUsdMonth:number;monthlyCompanyUsd:number};
+type Quota={dailyBlocked:boolean;monthlyBlocked:boolean};
 type Bootstrap={
   ok:boolean;
   configured:boolean;
