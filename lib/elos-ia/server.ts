@@ -1,6 +1,7 @@
 // Elos IA — orquestração de uma pergunta (somente servidor).
-import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
-import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS } from "./feasibility-chat.mjs";
+import { isFeasibilityImportRequest, isFeasibilitySpreadsheetImportCandidate } from "./feasibility-import.mjs";
+import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS, FEASIBILITY_EXTRACTION_INSTRUCTIONS } from "./feasibility-chat.mjs";
+import { isFeasibilitySpreadsheet, readFeasibilityWorkbook, enrichFeasibilityFromWorkbook, MAX_FEASIBILITY_WORKBOOK_CHARS, type FeasibilityWorkbook } from "./feasibility-workbook.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
 import { runAgentTurn, trimHistory, emptyUsage, type AgentUsage, type AgentToolTrace } from "./agent-loop.mjs";
 import { getRoutedElosIaConfig, type ElosIaConfig } from "./config";
@@ -9,7 +10,7 @@ import { createOpenAiResponse, friendlyOpenAiError } from "./openai";
 import { buildElosIaInstructions, getElosIaPersona, type ElosIaPersonaKey } from "./personas";
 import { elosIaToolLabel, elosIaToolSchemas, runElosIaTool, type ElosIaProject, type ElosIaToolContext } from "./tools";
 import { checkElosIaQuota, estimateElosIaUsageCost, loadElosIaUsage, quotaView, recordElosIaUsage, type ElosIaQuotaView } from "./usage";
-import { copyFeasibilitySource, elosIaAttachmentContent, parseElosIaAttachments, registerElosIaAttachments } from "./attachments";
+import { copyFeasibilitySource, elosIaAttachmentContent, parseElosIaAttachments, registerElosIaAttachments, ELOS_IA_ATTACHMENT_BUCKET } from "./attachments";
 import { elosIaActionToolLabel, elosIaActionToolSchemas, elosIaActionToolsForPersona, isElosIaActionTool, runElosIaActionTool, type ElosIaActionToolContext } from "./action-tools";
 import { elosIaFinanceToolLabel, elosIaFinanceToolSchemas, elosIaFinanceToolsForPersona, isElosIaFinanceTool, runElosIaFinanceTool } from "./finance-tools";
 import { elosIaFinanceActionToolLabel, elosIaFinanceActionToolSchemas, elosIaFinanceActionToolsForPersona, isElosIaFinanceActionTool, runElosIaFinanceActionTool } from "./finance-action-tools";
@@ -166,12 +167,30 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const worksiteTools=elosIaWorksiteToolsForPersona(persona.key);
   const commercialTools=elosIaCommercialToolsForPersona(persona.key);
   let tools=[...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
-  const feasibilityRequest=reread||isFeasibilityImportRequest(input.routingQuestion??question,actionContext.attachmentNames);
+  const routingQuestion=input.routingQuestion??question;
+  let feasibilityRequest=reread||isFeasibilityImportRequest(routingQuestion,actionContext.attachmentNames,question);
+  const workbooks=new Map<string,FeasibilityWorkbook>();
+  if(feasibilityRequest||isFeasibilitySpreadsheetImportCandidate(routingQuestion,actionContext.attachmentNames)){
+    try{
+      for(const file of registeredAttachments.filter(file=>isFeasibilitySpreadsheet(file.fileName))){
+        const downloaded=await workspace.supabase.storage.from(ELOS_IA_ATTACHMENT_BUCKET).download(file.path);
+        if(downloaded.error||!downloaded.data)throw new Error('Não foi possível baixar a planilha de origem.');
+        const workbook=readFeasibilityWorkbook(new Uint8Array(await downloaded.data.arrayBuffer()),file.fileName);
+        workbooks.set(file.id,workbook);
+      }
+      feasibilityRequest=feasibilityRequest||isFeasibilityImportRequest(routingQuestion,actionContext.attachmentNames,question,[...workbooks.values()].some(book=>book.looksLikeStudy));
+    }catch(error){
+      console.error('[elos-ia] Falha na leitura da planilha',error);
+      return {ok:false,status:400,error:'Não foi possível ler a planilha completa. Salve o documento em formato Excel (.xlsx) e envie novamente; nenhum estudo foi criado.'};
+    }
+  }
   if(feasibilityRequest&&(!actionTools.includes(FEASIBILITY_TOOL)||!access.can("commercial.incorporation.manage")))return {ok:false,status:403,error:"Você não tem permissão para preparar estudos de viabilidade."};
   if(feasibilityRequest) {
     tools=tools.filter(tool=>tool.name==="preparar_estudo_viabilidade");
+    if([...workbooks.values()].some(book=>!book.cellCount||book.tooLarge)||[...workbooks.values()].reduce((n,book)=>n+book.text.length,0)>MAX_FEASIBILITY_WORKBOOK_CHARS)return {ok:false,status:400,error:'A planilha está vazia ou contém dados demais para uma análise integral em uma única importação. Envie uma cópia somente com as abas relevantes ao estudo (sem alterar o conteúdo delas). Nenhum estudo parcial foi criado.'};
   }
-  const userContent=elosIaAttachmentContent(question,registeredAttachments);
+  const spreadsheetTexts=feasibilityRequest?new Map([...workbooks].map(([id,book])=>[id,book.text])):new Map<string,string>();
+  const userContent=elosIaAttachmentContent(question,registeredAttachments,spreadsheetTexts);
 
   const observations: ElosIaToolObservation[] = [];
   let nextSequence = 0;
@@ -199,8 +218,12 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
 
   try{
     const result=feasibilityRequest?await extractFeasibilityOnce(
-      ()=>createOpenAiResponse({config,instructions:instructions+"\nLeia todas as páginas e preserve os valores e linhas legíveis. Chame apenas preparar_estudo_viabilidade com os dados estruturados. Campos ausentes ficam nulos. Não confirme nem execute o lançamento.",input:[{role:"user",content:userContent}],tools,toolChoice:{type:"function",name:FEASIBILITY_TOOL},timeoutMs:startedAt+FEASIBILITY_TIMEOUT_MS-Date.now(),requestTimeoutMs:FEASIBILITY_TIMEOUT_MS}),
-      runObservedTool
+      ()=>createOpenAiResponse({config,instructions:instructions+"\n"+FEASIBILITY_EXTRACTION_INSTRUCTIONS,input:[{role:"user",content:userContent}],tools,toolChoice:{type:"function",name:FEASIBILITY_TOOL},timeoutMs:startedAt+FEASIBILITY_TIMEOUT_MS-Date.now(),requestTimeoutMs:FEASIBILITY_TIMEOUT_MS}),
+      runObservedTool,
+      args=>{
+        const workbook=typeof args.arquivo_origem==='string'?[...workbooks.values()].find(book=>book.fileName===args.arquivo_origem):registeredAttachments.length===1?[...workbooks.values()][0]:undefined;
+        return workbook?enrichFeasibilityFromWorkbook(args,workbook):args;
+      }
     ):await runAgentTurn({
       callModel:({input:items,toolChoice})=>createOpenAiResponse({config,instructions,input:items,tools,toolChoice,timeoutMs:startedAt+HARD_DEADLINE_MS-Date.now()}),
       runTool:runObservedTool,

@@ -5,7 +5,8 @@ export const studyFields:ImportField[]; export const reportedFields:ImportField[
 export function normalizeFeasibilityImport(input:unknown):FeasibilityImport;
 export function feasibilityImportWarnings(input:FeasibilityImport):string[];
 
-export function isFeasibilityImportRequest(question:unknown,names?:string[]):boolean;
+export function isFeasibilitySpreadsheetImportCandidate(question:unknown,names?:string[]):boolean;
+export function isFeasibilityImportRequest(question:unknown,names?:string[],context?:unknown,workbookDetected?:boolean):boolean;
 
 export function resolveFeasibilityImport(input:unknown):FeasibilityImport;
 export function feasibilityImportCoverage(input:unknown):{unitRows:number;areaRows:number;completeUnits:number;completeAreas:number;pendingUnits:number;pendingAreas:number};
