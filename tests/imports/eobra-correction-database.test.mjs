@@ -82,6 +82,7 @@ async function fixture() {
   await db.exec("alter table public.eobra_migration_records add column archive_type text not null default ''");
   await db.exec(readFileSync(new URL("20261202194000_eobra_correction_supplemental_evidence.sql", dir), "utf8"));
   await db.exec(readFileSync(new URL("20261202203500_eobra_atomic_correction_review.sql", dir), "utf8"));
+  await db.exec(readFileSync(new URL("20261202210000_eobra_correction_preview_batch.sql", dir), "utf8"));
   await month(db, "2026-03-01");
   await tenant(db, A, UA);
   return db;
@@ -146,6 +147,34 @@ test("explicit native correction engine, real triggers and tenant boundaries", a
       await db.exec("set role authenticated");
       return id;
     }
+    await isolated("batch preview is identical to individual proof and does not mutate receipts", async () => {
+      await supplemental();
+      const before = await title(db);
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      assert.deepEqual(await rpc(db, "preview_eobra_correction_review", [A, [{ receivable_id: REC, source_record_id: SRC }]]), [p]);
+      assert.deepEqual(await title(db), before);
+      assert.equal((await db.query("select count(*)::int n from public.receivable_correction_policies")).rows[0].n, 0);
+    });
+    await isolated("batch preview retains parity failures, input limits and tenant permissions", async () => {
+      await supplemental({ observed: { reference_month: "2026-03", current_amount: "127.99", balance_amount: "127.99", due_date: "2031-05-01", base_month: "2026-01" } });
+      const item = { receivable_id: REC, source_record_id: SRC };
+      const p = await rpc(db, "preview_eobra_correction_review", [A, [item]]);
+      assert.equal(p[0].ok, false);
+      assert.match(p[0].errors.join(' '), /observação posterior/);
+      for (const input of [null, {}, [], Array(26).fill(item), [item,item], [{...item,amount:1}], [{...item,receivable_id:'invalid'}]]) {
+        await db.exec("savepoint bad_preview");
+        await assert.rejects(rpc(db, "preview_eobra_correction_review", [A, input]));
+        await db.exec("rollback to savepoint bad_preview");
+      }
+      await tenant(db, B, UB);
+      await permissionDenied(db, () => rpc(db, "preview_eobra_correction_review", [A, [item]]));
+      await tenant(db);
+      await db.query("select set_config('test.denied','receivables.manage',false)");
+      await permissionDenied(db, () => rpc(db, "preview_eobra_correction_review", [A, [item]]));
+      await tenant(db);
+      assert.equal((await db.query("select has_function_privilege('anon','public.preview_eobra_correction_review(uuid,jsonb)','EXECUTE') ok")).rows[0].ok,false);
+      assert.deepEqual((await db.query("select prosecdef,provolatile from pg_proc where proname='preview_eobra_correction_review'")).rows, [{prosecdef:false,provolatile:'s'}]);
+    });
     await isolated("atomic review reuses the audited activation and idempotently preserves amounts", async () => {
       await supplemental();
       const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
