@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { titleFinancialValues } from "@/lib/finance/title-balances.mjs";
+import { buildSaleReport } from "@/lib/finance/sale-report.mjs";
 import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -9,6 +10,7 @@ import { ContractAdjustmentForm } from "@/components/contract-adjustment-form";
 import { EobraSaleDetails } from "@/components/eobra-sale-details";
 import type { ContractAdjustment, AdjustmentCalculation } from "@/lib/contract-adjustments/types";
 import { updateSale } from "../actions";
+import { SalePrintButton } from "./print-button";
 import {
   cancelReceivable,
   createReceivableSeries,
@@ -143,7 +145,7 @@ function inputMoney(value: number | null | undefined) {
 
 function dateBR(value: string | null) {
   if (!value) return "—";
-  const [year, month, day] = value.split("-");
+  const [year, month, day] = value.slice(0,10).split("-");
   return `${day}/${month}/${year}`;
 }
 
@@ -158,12 +160,13 @@ export default async function SaleDetailPage({
   searchParams,
 }: {
   params: Promise<{ saleId: string }>;
-  searchParams: Promise<{ error?: string; success?: string }>;
+  searchParams: Promise<{ error?: string; success?: string; modo?: string; origem?: string }>;
 }) {
   const { saleId } = await params;
   const messages = await searchParams;
-  const { supabase, company, companyId, roleKey } = await requireCompanyPermission("sales.view");
-  const today = new Date().toISOString().slice(0, 10);
+  const { supabase, company, companyId, roleKey, projectId } = await requireCompanyPermission("sales.view");
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone:"America/Sao_Paulo", year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date());
+  const requestedEdit = messages.modo === "editar";
 
   const saleResult = await supabase
     .from("sales")
@@ -176,60 +179,61 @@ export default async function SaleDetailPage({
 
   if (!saleResult.data) notFound();
   const sale = saleResult.data as unknown as Sale;
+  const privileged = roleKey === "owner" || roleKey === "admin";
+  const [salesManageResult,receivablesManageResult,receivablesViewResult] = await Promise.all([
+    supabase.rpc("has_company_permission", {target_company_id:companyId,target_permission:"sales.manage"}),
+    supabase.rpc("has_company_permission", {target_company_id:companyId,target_permission:"receivables.manage"}),
+    supabase.rpc("has_company_permission", {target_company_id:companyId,target_permission:"receivables.view"}),
+  ]);
+  const canEditSale = privileged || salesManageResult.data === true;
+  const canManagePlan = privileged || receivablesManageResult.data === true;
+  const canViewPlan = canManagePlan || receivablesViewResult.data === true;
+  const editing = requestedEdit && (canEditSale || canManagePlan) && projectId === sale.project_id;
 
   const [
     clientsResult,
     unitsResult,
     receivablesResult,
     summaryResult,
-    salesManageResult,
-    receivablesManageResult,
     correctionIndicesResult,
     paymentAccountsResult,
     saleUnitsResult,
   ] = await Promise.all([
-    supabase
+    editing && canEditSale ? supabase
       .from("clients")
       .select("id, name, tax_id, status")
       .eq("company_id", companyId)
       .order("name")
-      .limit(1200),
-    supabase
+      .limit(1200) : Promise.resolve({data:[],error:null}),
+    editing && canEditSale ? supabase
       .from("units")
       .select("id, code, floor, type, status")
       .eq("company_id", companyId)
       .eq("project_id", sale.project_id)
       .neq("status", "inactive")
-      .order("code"),
-    loadCompleteFinanceRows(supabase
+      .order("code") : Promise.resolve({data:[],error:null}),
+    canViewPlan ? loadCompleteFinanceRows(supabase
       .from("receivables")
       .select(
         "id, category, description, sequence_number, sequence_total, due_date, amount, adjusted_amount, correction_amount, adjustment_index, correction_base_month, correction_base_value, correction_reference_month, correction_reference_value, correction_locked, adjustment_policy_id, adjustment_calculation, interest_rate_monthly, status, paid_at, paid_amount, paid_account_name",
       )
       .eq("company_id", companyId)
+      .eq("project_id", sale.project_id)
       .eq("sale_id", saleId)
       .order("due_date", { ascending: true })
-      .order("id")),
-    supabase.rpc("receivables_summary", {
+      .order("id")) : Promise.resolve({data:[],error:null}),
+    canViewPlan && editing ? supabase.rpc("receivables_summary", {
       p_company_id: companyId,
       p_project_id: sale.project_id,
       p_sale_id: saleId,
-    }),
-    supabase.rpc("has_company_permission", {
-      target_company_id: companyId,
-      target_permission: "sales.manage",
-    }),
-    supabase.rpc("has_company_permission", {
-      target_company_id: companyId,
-      target_permission: "receivables.manage",
-    }),
+    }) : Promise.resolve({data:null,error:null}),
     supabase
       .from("correction_indices")
       .select("id, code, name, value_type, unit_label")
       .eq("company_id", companyId)
       .eq("status", "active")
       .order("code"),
-    supabase.from("finance_bank_accounts").select("id,label").eq("company_id",companyId).eq("status","active").order("label").limit(500),
+    editing && canManagePlan ? supabase.from("finance_bank_accounts").select("id,label").eq("company_id",companyId).eq("status","active").order("label").limit(500) : Promise.resolve({data:[],error:null}),
     supabase.from("commercial_sale_units")
       .select("id,unit_id,is_primary,allocated_amount,status,units(id,code,floor,type,status)")
       .eq("company_id", companyId).eq("project_id", sale.project_id).eq("sale_id", saleId)
@@ -263,21 +267,76 @@ export default async function SaleDetailPage({
     open_amount: 0,
     paid_amount: 0,
   }) as Summary;
-  const privileged = roleKey === "owner" || roleKey === "admin";
-  const canEditSale = salesManageResult.data === true || privileged;
-  const canManagePlan = receivablesManageResult.data === true || privileged;
   const returnPath = `/comercial/vendas/${saleId}`;
+  const fromReceivables = messages.origem === "receber";
+  const reportHref = `${returnPath}${fromReceivables ? "?origem=receber" : ""}`;
+  const backHref = fromReceivables ? "/financeiro/contas-a-receber" : "/comercial/vendas";
+  const backLabel = fromReceivables ? "Voltar a Contas a Receber" : "Voltar às vendas";
+  const editHref = `${returnPath}?modo=editar${fromReceivables?"&origem=receber":""}`;
+  const editWorkspaceHref = `/api/workspace/select?${new URLSearchParams({company_id:companyId,project_id:sale.project_id,return_to:editHref}).toString()}`;
+
+  if (!editing) {
+    const report = canViewPlan ? buildSaleReport(receivables,today) : null;
+    const totals = report?.total;
+    const planDifference = totals ? Math.round((Number(sale.total_amount)-totals.base)*100)/100 : 0;
+    const correctionRule = contractPolicy?.mode === "none" ? "Sem reajuste" : contractPolicy?.mode === "phased" ? "Até / após as chaves" : contractPolicy?.mode === "pending" ? "Definição pendente" : importedPolicy ? "Condições históricas por parcela (eObra)" : "Condições registradas nas parcelas";
+    const indexName = (id:string|null) => correctionIndices.find(index=>index.id===id)?.code || (id ? "Índice cadastrado" : "Sem índice");
+    return <AppShell activeGroup={fromReceivables?"finance":"commercial"} activeItem={fromReceivables?"receivables":"sales"} eyebrow="Comercial · Espelho de venda" title={`Venda ${sale.number}`} description={`${company.name} · ${project?.name ?? "Empreendimento"}`} actions={<>
+      <Link prefetch={false} className="elos-button" href={backHref}>{backLabel}</Link>
+      <SalePrintButton disabled={!report || Boolean(saleUnitsResult.error)} />
+      {(canEditSale||canManagePlan) ? projectId===sale.project_id
+        ? <Link prefetch={false} className="elos-button primary" href={editHref}>Editar venda</Link>
+        : <a className="elos-button primary" href={editWorkspaceHref}>Editar venda</a> : null}
+    </>}>
+      {messages.error?<div className="auth-message error workspace-message">{messages.error}</div>:null}
+      {messages.success?<div className="auth-message success workspace-message">{messages.success}</div>:null}
+      {requestedEdit ? <div className="auth-message error workspace-message">{canEditSale||canManagePlan ? "Selecione o empreendimento desta venda no cabeçalho antes de editar." : "Seu perfil possui acesso somente para consulta."}</div>:null}
+      <div className="sale-report-page">
+        <section className="registry-table-panel sale-report-identification">
+          <div className="section-heading"><div><span>{company.name} · {project?.name ?? "Empreendimento"}</span><h2>Espelho da venda {sale.number}</h2></div><p>Posição em {dateBR(today)} · <span className={`status-badge ${sale.status}`}>{sale.status==="active"?"Ativa":"Cancelada"}</span></p></div>
+          <dl className="sale-report-fields">
+            <div><dt>Cliente principal</dt><dd>{client?.name ?? "Não informado"}</dd></div><div><dt>CPF / CNPJ</dt><dd>{client?.tax_id ?? "—"}</dd></div>
+            <div><dt>Unidade principal</dt><dd>{unit?.code ?? "—"}{unit?.type?` · ${unit.type}`:""}</dd></div><div><dt>Contrato</dt><dd>{sale.contract_number || "Sem numeração"}</dd></div>
+            <div><dt>Data da venda</dt><dd>{dateBR(sale.sale_date)}</dd></div><div><dt>Valor contratado</dt><dd>{money(sale.total_amount)}</dd></div>
+            <div><dt>Corretor / origem</dt><dd>{sale.broker_name || "—"}</dd></div><div><dt>Comissão</dt><dd>{decimal(sale.commission_pct,2)}% · {money(sale.commission_amount)}</dd></div>
+            {sale.source_code?<div><dt>Código de origem</dt><dd>{sale.source_code}</dd></div>:null}
+          </dl>
+          {sale.notes?<p className="sale-report-note"><strong>Observações: </strong>{sale.notes}</p>:null}
+        </section>
+        {saleUnitsResult.error?<p className="auth-message error">Não foi possível conferir as unidades vinculadas. Impressão indisponível até carregar os dados.</p>:null}
+        {saleUnits.length>0?<section className="registry-table-panel sale-report-compact"><div className="section-heading"><div><span>Imóveis do contrato</span><h2>Unidades vinculadas</h2></div></div><div className="registry-table-wrap"><table className="registry-table"><thead><tr><th>Unidade</th><th>Vínculo</th><th>Valor atribuído</th><th>Situação</th></tr></thead><tbody>{saleUnits.map(item=><tr key={item.id}><td>{relatedOne(item.units)?.code ?? "—"}</td><td>{item.is_primary?"Principal":"Adicional"}</td><td>{item.allocated_amount==null?"Não informado":money(item.allocated_amount)}</td><td>{item.status==="active"?"Ativo":"Inativo"}</td></tr>)}</tbody></table></div></section>:null}
+        {totals && report ? <>
+          <section className="finance-summary-grid sale-finance-summary sale-report-totals">
+            <article><span>Valor contratado</span><strong>{money(sale.total_amount)}</strong><small>Plano original: {money(totals.base)}</small></article>
+            <article><span>Valor atualizado</span><strong>{money(totals.updated)}</strong><small>Variação sobre a base: {money(totals.correction)}</small></article>
+            <article><span>Total recebido</span><strong>{money(totals.received)}</strong><small>{totals.paidCount} quitada(s) · {totals.partialCount} parcial(is)</small></article>
+            <article><span>A receber</span><strong>{money(totals.remaining)}</strong><small>{totals.openCount} parcela(s) em aberto</small></article>
+            <article><span>Vencido</span><strong>{money(totals.overdue)}</strong><small>{totals.overdueCount} parcela(s) vencida(s)</small></article>
+            <article><span>A vencer</span><strong>{money(Math.round((totals.remaining-totals.overdue)*100)/100)}</strong><small>Saldo não vencido</small></article>
+          </section>
+          {planDifference!==0?<p className="sale-report-note auth-message warning">O valor contratado e a soma original das parcelas não canceladas diferem em {money(Math.abs(planDifference))} (plano {planDifference>0?"inferior":"superior"} ao contrato). Os valores reais registrados foram preservados, sem forçar equivalência.</p>:null}
+          {totals.cancelledCount>0?<p className="sale-report-note">{totals.cancelledCount} parcela(s) cancelada(s) mantida(s) no histórico, sem saldo exigível.{totals.cancelledReceived!==0?` O recebido inclui ${money(totals.cancelledReceived)} de títulos cancelados.`:""}</p>:null}
+          <section className="registry-table-panel sale-report-compact"><div className="section-heading"><div><span>Condição negociada</span><h2>Composição do pagamento</h2></div><p>{totals.count} parcela(s) não cancelada(s)</p></div><div className="registry-table-wrap"><table className="registry-table sale-report-grid"><thead><tr><th>Tipo</th><th>Qtd.</th><th>Valor original</th><th>Atualizado</th><th>Recebido</th><th>A receber</th><th>Vencido</th></tr></thead><tbody>{report.groups.map(group=><tr key={group.category}><td>{categoryLabels[group.category]??group.category}</td><td>{group.count}</td><td>{money(group.base)}</td><td>{money(group.updated)}</td><td>{money(group.received)}</td><td>{money(group.remaining)}</td><td>{money(group.overdue)}</td></tr>)}{!report.groups.length?<tr><td colSpan={7}>Nenhuma condição de pagamento cadastrada.</td></tr>:null}</tbody></table></div><p className="sale-report-note"><strong>Reajuste:</strong> {policyResult.error?"Não foi possível consultar a regra do contrato":correctionRule}{contractPolicy?.mode==="phased"?` · base ${monthBR(contractPolicy.base_month)} · chaves ${monthBR(contractPolicy.keys_month)||"não informadas"} · até as chaves: ${indexName(contractPolicy.pre_index_id)} · após: ${indexName(contractPolicy.post_index_id)}`:""}. As regras e valores efetivos de cada parcela estão abaixo.</p></section>
+          <section className="registry-table-panel sale-report-installments"><div className="section-heading"><div><span>Extrato financeiro</span><h2>Parcelas da venda</h2></div><p>{receivables.length} parcela(s), incluindo histórico cancelado</p></div><div className="registry-table-wrap"><table className="registry-table sale-report-grid sale-report-parcels"><thead><tr><th>Tipo / parcela</th><th>Vencimento</th><th>Original</th><th>Atualizado</th><th>Recebido</th><th>A receber</th><th>Correção</th><th>Última baixa</th><th>Situação</th></tr></thead><tbody>{report.rows.map(({row,values,status,overdue})=><tr key={row.id}>
+            <td><strong>{categoryLabels[row.category]??row.category} {row.sequence_number}/{row.sequence_total}</strong><small>{row.description}</small></td><td>{dateBR(row.due_date)}</td><td>{money(values.original)}</td><td>{money(values.updated)}</td><td>{money(values.paid)}</td><td><strong>{money(values.remaining)}</strong></td><td>{row.adjustment_index||"Sem correção"}<small>{money(row.correction_amount)}{row.correction_base_month?` · base ${monthBR(row.correction_base_month)}`:""}{row.correction_reference_month?` · ref. ${monthBR(row.correction_reference_month)}`:""}{row.correction_locked?" · histórico":""}{row.interest_rate_monthly?` · ${decimal(row.interest_rate_monthly,4)}% a.m.`:""}</small>{row.adjustment_calculation?.ready===false?<small>Reajuste pendente</small>:null}</td><td>{dateBR(row.paid_at)}{row.paid_account_name?<small>{row.paid_account_name}</small>:null}</td><td><span className={`status-badge ${overdue?"overdue":row.status}`}>{status}</span></td>
+          </tr>)}{!report.rows.length?<tr><td colSpan={9}>Nenhuma parcela cadastrada para esta venda.</td></tr>:null}</tbody><tfoot><tr><th colSpan={2}>Total (saldo atual)</th><th>{money(totals.base)}</th><th>{money(totals.updated)}</th><th>{money(totals.received)}</th><th>{money(totals.remaining)}</th><th colSpan={3}>Vencido: {money(totals.overdue)}</th></tr></tfoot></table></div><p className="sale-report-note">Valores originais e atualizados excluem títulos cancelados nos totais; recebimentos refletem as baixas líquidas registradas, inclusive históricos. O saldo a receber nunca inclui parcelas canceladas ou quitadas.</p></section>
+        </>:<p className="auth-message warning">Seu perfil não possui acesso às informações financeiras desta venda. Nenhum valor de recebimento ou saldo foi exibido.</p>}
+        <p className="sale-report-footer">Elos OS · Espelho de venda · {company.name} · {project?.name ?? ""} · Emitido em {dateBR(today)}</p>
+      </div>
+      {importedPolicy?<div className="sale-report-no-print"><EobraSaleDetails supabase={supabase} companyId={companyId} projectId={sale.project_id} saleId={saleId}/></div>:null}
+    </AppShell>;
+  }
 
   return (
     <AppShell
       activeGroup="commercial"
       activeItem="sales"
-      eyebrow="Comercial · Contrato de venda"
-      title={`Venda ${sale.number}`}
+      eyebrow="Comercial · Edição de venda"
+      title={`Editar venda ${sale.number}`}
       description={`${company.name}${project ? ` · ${project.code ? `${project.code} · ` : ""}${project.name}` : ""}`}
       actions={
         <>
-          <Link prefetch={false} className="elos-button" href="/comercial/vendas">Voltar às vendas</Link>
+          <Link prefetch={false} className="elos-button primary" href={reportHref}>Voltar ao espelho da venda</Link>
           <Link prefetch={false} className="elos-button" href={`/comercial/planos-de-pagamento?sale=${sale.id}`}>Visão financeira</Link>
           <Link prefetch={false} className="elos-button" href="/financeiro/indices-de-correcao">Índices de correção</Link>
         </>
@@ -302,8 +361,8 @@ export default async function SaleDetailPage({
         </div>
         <div className="sale-detail-values">
           <div><span>Valor contrato</span><strong>{money(sale.total_amount)}</strong></div>
-          <div><span>Valor atualizado</span><strong>{money(summary.updated_amount)}</strong></div>
-          <div><span>Correção acumulada</span><strong>{money(summary.correction_amount)}</strong></div>
+          {canViewPlan && !summaryResult.error ? <><div><span>Valor atualizado</span><strong>{money(summary.updated_amount)}</strong></div>
+          <div><span>Correção acumulada</span><strong>{money(summary.correction_amount)}</strong></div></> : null}
         </div>
       </section>
 
@@ -330,12 +389,12 @@ export default async function SaleDetailPage({
         </section>
       ) : null}
 
-      <section className="finance-summary-grid sale-finance-summary">
+      {canViewPlan && !summaryResult.error ? <section className="finance-summary-grid sale-finance-summary">
         <article><span>Parcelas</span><strong>{summary.total_count}</strong><small>{summary.open_count} em aberto</small></article>
         <article><span>Em aberto</span><strong>{money(summary.open_amount)}</strong><small>saldo atualizado após recebimentos · {summary.overdue_count} vencida(s)</small></article>
         <article><span>Recebido</span><strong>{money(summary.paid_amount)}</strong><small>{summary.paid_count} quitada(s){summary.partial_count ? ` · ${summary.partial_count} parcial(is)` : ""}</small></article>
         <article><span>Regra para novas parcelas</span><strong>{contractPolicy?.mode === "none" ? "Sem reajuste" : contractPolicy?.mode === "phased" ? "Até / após as chaves" : contractPolicy?.mode === "pending" ? "Definição pendente" : "Regra anterior"}</strong><small>Condições individuais do contrato</small></article>
-      </section>
+      </section> : null}
 
       <section className="registry-table-panel">
         <div className="section-heading"><div><span>Negociação individual</span><h2>Reajustes até e após as chaves</h2></div></div>
@@ -352,9 +411,9 @@ export default async function SaleDetailPage({
       {importedPolicy ? <EobraSaleDetails supabase={supabase} companyId={companyId} projectId={sale.project_id} saleId={saleId} /> : null}
 
       <section className="sale-detail-columns">
-        <details className="registry-create sale-edit-panel" open={summary.total_count === 0}>
+        {canEditSale ? <details className="registry-create sale-edit-panel" open>
           <summary>Editar dados da venda</summary>
-          {canEditSale ? (
+          {!clientsResult.error && !unitsResult.error && !saleUnitsResult.error ? (
             <form action={updateSale}>
               <input type="hidden" name="sale_id" value={sale.id} />
               <div className="registry-form-grid sale-edit-grid">
@@ -390,10 +449,10 @@ export default async function SaleDetailPage({
               </div>
               <button className="auth-primary" type="submit">Salvar alterações da venda</button>
             </form>
-          ) : <p className="sale-readonly-message">Seu perfil possui acesso somente para consulta.</p>}
-        </details>
+          ) : <p className="sale-readonly-message">Não foi possível carregar os clientes ou as unidades para editar com segurança.</p>}
+        </details> : null}
 
-        <details className="registry-create sale-plan-panel" open={summary.total_count === 0}>
+        {canManagePlan ? <details className="registry-create sale-plan-panel" open={summary.total_count === 0 && !summaryResult.error}>
           <summary>+ Adicionar ao plano de pagamento</summary>
           {canManagePlan && sale.status === "active" ? (
             <form action={createReceivableSeries}>
@@ -432,13 +491,13 @@ export default async function SaleDetailPage({
               <button className="auth-primary" type="submit" disabled={contractPolicy?.mode === "pending"}>Adicionar parcelas à venda</button>
             </form>
           ) : <p className="sale-readonly-message">Venda cancelada ou perfil sem permissão para alterar o plano.</p>}
-        </details>
+        </details> : null}
       </section>
 
-      <section className="registry-table-panel sale-plan-table-panel">
+      {canViewPlan ? <section className="registry-table-panel sale-plan-table-panel">
         <div className="section-heading">
           <div><span>Plano do contrato</span><h2>Parcelas da venda</h2></div>
-          <p>{receivables.length} parcela(s) cadastrada(s) · Base das parcelas: {money(summary.base_amount)}.</p>
+          <p>{receivables.length} parcela(s) cadastrada(s){!summaryResult.error ? ` · Base das parcelas: ${money(summary.base_amount)}` : ""}.</p>
         </div>
 
         <div className="registry-table-wrap">
@@ -517,7 +576,7 @@ export default async function SaleDetailPage({
             </tbody>
           </table>
         </div>
-      </section>
+      </section> : null}
     </AppShell>
   );
 }

@@ -11,6 +11,8 @@ on:
       - 'supabase/migrations/*project_contract_adjustment_policies.sql'
       - 'supabase/migrations/*preconstruction_budget_indexation.sql'
       - 'tests/finance/contract-adjustment*.test.mjs'
+      - 'tests/finance/sale-report-page.test.mjs'
+      - 'lib/finance/sale-report*'
       - '.github/workflows/contract-adjustment-ci.yml'
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --test tests/finance/contract-adjustment*.test.mjs tests/finance/cub-sc-*.test.mjs
+      - run: node --test tests/finance/contract-adjustment*.test.mjs tests/finance/cub-sc-*.test.mjs lib/finance/sale-report.test.mjs tests/finance/sale-report-page.test.mjs
       - run: npm run test:collections
       - run: npx tsc --noEmit
       - run: npx eslint components/contract-adjustment-form.tsx lib/contract-adjustments app/empreendimentos app/comercial/vendas app/comercial/planos-de-pagamento app/engenharia/orcamentos tests/finance/contract-adjustment*.test.mjs

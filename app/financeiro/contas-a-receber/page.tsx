@@ -257,7 +257,7 @@ export default async function AccountsReceivablePage({
                     <td><span>{receivable.adjustment_index || "Sem correção"}</span><small>{correctionDetails}</small></td>
                     <td><span className={`status-badge ${overdue ? "overdue" : receivable.status}`}>{overdue ? "Vencida" : receivable.status === "open" ? values.partial ? "Parcial" : "Em aberto" : receivable.status === "paid" ? "Recebida" : "Cancelada"}</span></td>
                     <td><span>{receivable.paid_at ? dateBR(receivable.paid_at) : values.paid > 0 ? "Parcial" : "—"}</span><small>{values.paid > 0 ? `${money(values.paid)}${receivable.paid_account_name ? ` · ${receivable.paid_account_name}` : ""}` : ""}</small></td>
-                    <td><Link prefetch={false} className="table-action" href={`/comercial/vendas/${receivable.sale_id}`}>Abrir venda</Link></td>
+                    <td><Link prefetch={false} className="table-action" href={`/comercial/vendas/${receivable.sale_id}?origem=receber`}>Abrir venda</Link></td>
                   </tr>
                 );
               })}
