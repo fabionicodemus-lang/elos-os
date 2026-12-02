@@ -8,7 +8,7 @@ test('committed batches are returned immediately without replay', async () => {
   const limits = [];
   const success = { error: null, data: { promoted_records: 295 } };
   assert.equal(await promoteSnapshotBatch(async limit => { limits.push(limit); return success; }), success);
-  assert.deepEqual(limits, [5]);
+  assert.deepEqual(limits, [25]);
 });
 
 test('rolled-back statement timeouts reduce work until the smaller batch commits', async () => {
@@ -16,16 +16,16 @@ test('rolled-back statement timeouts reduce work until the smaller batch commits
   const success = { error: null, data: { promoted_records: 292 } };
   const result = await promoteSnapshotBatch(async limit => {
     limits.push(limit);
-    return limit === 5 ? timeout : success;
+    return limit > 2 ? timeout : success;
   });
   assert.equal(result, success);
-  assert.deepEqual(limits, [5, 2]);
+  assert.deepEqual(limits, [25, 10, 5, 2]);
 });
 
 test('persistent statement cancellation stops after one-record attempt', async () => {
   const limits = [];
   assert.equal(await promoteSnapshotBatch(async limit => { limits.push(limit); return timeout; }), timeout);
-  assert.deepEqual(limits, [5, 2, 1]);
+  assert.deepEqual(limits, [25, 10, 5, 2, 1]);
 });
 
 test('authorization, changed preview and ambiguous transport errors are never retried', async () => {
