@@ -17,7 +17,8 @@ export function SnapshotForm({ companyId, companyName, userId, projects, disable
   projects: { id: string; name: string }[]; disabled?: boolean;
 }) {
   const router = useRouter();
-  const [mode, setMode] = useState<'parts' | 'single'>('parts');
+  const [mode, setMode] = useState<'parts' | 'single' | 'text'>('parts');
+  const [pastedJson, setPastedJson] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [bundleFiles, setBundleFiles] = useState<File[]>([]);
   const bundleUpload = useRef<BundleUpload | null>(null);
@@ -77,7 +78,7 @@ export function SnapshotForm({ companyId, companyName, userId, projects, disable
 
   async function inspect() {
     setError(''); setInspection(null); setProjectMap({});
-    if (mode === 'single' && (!file || !/\.json$/i.test(file.name) || !file.size || file.size > MAX_SNAPSHOT_BYTES)) {
+    if (mode !== 'parts' && (!file || !/\.json$/i.test(file.name) || !file.size || file.size > MAX_SNAPSHOT_BYTES)) {
       setError('Selecione um pacote da migração em JSON, de até 50 MB.'); return;
     }
     if (mode === 'parts' && !bundleFiles.length) { setError('Selecione a pasta com manifest.json e as partes da coleta.'); return; }
@@ -124,11 +125,16 @@ export function SnapshotForm({ companyId, companyName, userId, projects, disable
       <div className="eobra-actions">
         <label className="eobra-checkbox"><input type="radio" name="snapshot-upload-mode" checked={mode === 'parts'} onChange={() => { setMode('parts'); setFile(null); setBundleFiles([]); clearReview(); }} /><span>Pasta da coleta</span></label>
         <label className="eobra-checkbox"><input type="radio" name="snapshot-upload-mode" checked={mode === 'single'} onChange={() => { setMode('single'); setFile(null); setBundleFiles([]); clearReview(); }} /><span>Arquivo JSON único</span></label>
+        <label className="eobra-checkbox"><input type="radio" name="snapshot-upload-mode" checked={mode === 'text'} onChange={() => { setMode('text'); setPastedJson(''); setFile(null); setBundleFiles([]); clearReview(); }} /><span>Colar pacote JSON</span></label>
       </div>
       <div className="eobra-file-grid">
         {mode === 'parts' ? <label className="eobra-wide" key="parts">Pasta com manifesto e partes<input type="file" multiple {...{ webkitdirectory: '', directory: '' }} onChange={(event) => {
           setBundleFiles(Array.from(event.target.files ?? [])); clearReview();
         }} /><small>Selecione a pasta que contém manifest.json e part-000001.json, sem subpastas. Cada arquivo pode ter até 2 MiB; as partes, até 200 MiB no total.</small></label>
+          : mode === 'text' ? <label className="eobra-wide" key="text">Conteúdo do pacote JSON<textarea rows={8} maxLength={1_000_000} value={pastedJson} onChange={(event) => {
+            const value = event.target.value;
+            setPastedJson(value); setFile(value.trim() ? new File([value], 'coleta-colada.json', { type: 'application/json' }) : null); clearReview();
+          }} /><small>Para coletas pequenas, até 1 milhão de caracteres. O conteúdo passa pela mesma conferência e revisão dos arquivos.</small></label>
           : <label className="eobra-wide" key="single">Pacote da migração (.json)<input type="file" accept=".json,application/json" onChange={(event) => {
             setFile(event.target.files?.[0] ?? null); clearReview();
           }} /><small>Até 50 MB. A empresa de destino é a empresa selecionada no Elos.</small></label>}
