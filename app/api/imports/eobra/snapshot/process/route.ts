@@ -4,7 +4,7 @@ import { assertImportOrigin, getImportWorkspace, ImportRequestError, safeImportD
 import { readSnapshotControl } from '@/lib/eobra-import/snapshot-request.mjs';
 import { isUuid } from '@/lib/eobra-import/resolution.mjs';
 import { loadEobraSnapshotPart } from '@/lib/eobra-import/snapshot-server';
-import { promoteSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
+import { promoteSnapshotBatch, validateSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -42,7 +42,8 @@ export async function POST(request: Request) {
       }
       else if (progress.next_step === 'append') result = await workspace.supabase.rpc('append_eobra_snapshot', { ...argumentsForRun, p_limit: 50 });
       else if (progress.next_step === 'finish_append') result = await workspace.supabase.rpc('finish_eobra_snapshot_append', argumentsForRun);
-      else if (progress.next_step === 'validate') result = await workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: 25 });
+      else if (progress.next_step === 'validate') result = await validateSnapshotBatch((limit: number) =>
+        workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: limit }));
       else if (progress.next_step === 'seal') result = await workspace.supabase.rpc('seal_eobra_snapshot', argumentsForRun);
     } else if (progress.next_step === 'promote') {
       if (typeof control.preview_hash !== 'string' || !/^[a-f0-9]{64}$/.test(control.preview_hash)) throw new ImportRequestError('A revisão mudou. Atualize a página antes de importar.', 409);
