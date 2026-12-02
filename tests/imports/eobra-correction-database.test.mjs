@@ -79,6 +79,8 @@ async function fixture() {
   await db.exec("create trigger receivables_automatic_correction before insert or update on public.receivables for each row execute function public.set_receivable_automatic_correction()");
   await db.exec(migration);
   await db.exec(permissionsMigration);
+  await db.exec("alter table public.eobra_migration_records add column archive_type text not null default ''");
+  await db.exec(readFileSync(new URL("20261202194000_eobra_correction_supplemental_evidence.sql", dir), "utf8"));
   await month(db, "2026-03-01");
   await tenant(db, A, UA);
   return db;
@@ -127,6 +129,73 @@ test("explicit native correction engine, real triggers and tenant boundaries", a
     });
   }
   try {
+    async function supplemental(overrides = {}) {
+      await bind(db);
+      await db.exec("reset role");
+      const original = data(); delete original.correction; original.source_correction_rule_id = "synthetic-rule"; original.title_number = "TITLE";
+      await db.query("update public.eobra_migration_records set normalized_data=$1 where id=$2", [original, SRC]);
+      await db.query("delete from public.eobra_migration_relations where record_id=$1", [SRC]);
+      const evidence = {
+        receivable_source_id: "receipt-source", source_record_hash: "hash-receipt", source_index_id: "index-source", correction: data().correction,
+        observed: { reference_month: "2026-03", current_amount: "128.00", balance_amount: "128.00", due_date: "2031-05-01", base_month: "2026-01" }, ...overrides,
+      };
+      const payload = { title_number: "TITLE", source_index_id: evidence.source_index_id, correction_rule: evidence.correction, receivables: { [evidence.receivable_source_id]: { source_record_hash: evidence.source_record_hash, correction: {}, observed: evidence.observed } } };
+      const id = (await db.query("insert into public.eobra_migration_records(id,company_id,project_id,run_id,entity,source_id,record_hash,normalized_data,archive_type) values(gen_random_uuid(),$1,$2,$3,'raw_archive','proof-receipt','hash-proof',$4,'correction_policy_evidence_v1') returning id", [A, PA, RUN, payload])).rows[0].id;
+      await db.query("insert into public.eobra_migration_ledger(company_id,run_id,record_id,entity,record_hash,targets,disposition) values($1,$2,$3,'raw_archive','hash-proof','{}','source_archive')", [A, RUN, id]);
+      await db.exec("set role authenticated");
+      return id;
+    }
+    await isolated("later audited evidence fills missing metadata without modifying the original snapshot or amount", async () => {
+      const id = await supplemental();
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      assert.equal(p.ok, true, JSON.stringify(p)); assert.equal(p.supplement_record_id, id);
+      await rpc(db, "activate_eobra_receivable_correction", [A, REC, SRC, p.preview_hash]);
+      assert.equal((await title(db)).adjusted_amount, "128.00");
+      assert.equal((await title(db)).correction_index_id, IA);
+      await db.exec("reset role");
+      const original = (await db.query("select normalized_data,record_hash from public.eobra_migration_records where id=$1", [SRC])).rows[0];
+      assert.equal(original.normalized_data.correction, undefined); assert.equal(original.record_hash, "hash-receipt");
+    });
+    await isolated("one cent of disagreement in the later observation blocks activation", async () => {
+      await supplemental({ observed: { reference_month: "2026-03", current_amount: "127.99", balance_amount: "127.99", due_date: "2031-05-01", base_month: "2026-01" } });
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      assert.equal(p.ok, false); assert.match(p.errors.join(" "), /observação posterior/);
+      assert.equal((await title(db)).adjusted_amount, "128.00");
+    });
+    for (const [label, change] of [
+      ["wrong original hash", { source_record_hash: "different" }],
+      ["wrong receipt", { receivable_source_id: "different" }],
+      ["different rule", { correction: { ...data().correction, source_rule_id: "different" } }],
+      ["unknown index", { source_index_id: "different" }],
+      ["paid observation", { observed: { reference_month: "2026-03", current_amount: "128.00", balance_amount: "0.00", due_date: "2031-05-01", base_month: "2026-01" } }],
+      ["future observation", { observed: { reference_month: "2026-04", current_amount: "138.00", balance_amount: "138.00", due_date: "2031-05-01", base_month: "2026-01" } }],
+    ]) await isolated(`supplement rejects ${label}`, async () => {
+      await supplemental(change);
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      assert.equal(p.ok, false, JSON.stringify(p));
+      await db.exec("savepoint denied_activation");
+      await assert.rejects(rpc(db, "activate_eobra_receivable_correction", [A, REC, SRC, p.preview_hash]));
+      await db.exec("rollback to savepoint denied_activation");
+      assert.equal((await title(db)).adjusted_amount, "128.00");
+    });
+    for (const [label, sql] of [
+      ["foreign project", `update public.eobra_migration_records set project_id='${PB}' where archive_type='correction_policy_evidence_v1'`],
+      ["foreign company", `update public.eobra_migration_records set company_id='${B}' where archive_type='correction_policy_evidence_v1'`],
+      ["unpromoted evidence", "delete from public.eobra_migration_ledger where entity='raw_archive'"],
+      ["changed evidence hash", "update public.eobra_migration_records set record_hash='tampered' where archive_type='correction_policy_evidence_v1'"],
+      ["unfinished run", "update public.eobra_migration_runs set status='promoting'"],
+    ]) await isolated(`supplement rejects ${label}`, async () => {
+      await supplemental(); await db.exec("reset role"); await db.exec(sql); await db.exec("set role authenticated");
+      assert.equal((await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC])).ok, false);
+    });
+    await isolated("multiple promoted supplements fail closed", async () => {
+      const id = await supplemental(); await db.exec("reset role");
+      const duplicate = (await db.query("insert into public.eobra_migration_records select gen_random_uuid(),company_id,project_id,run_id,entity,'second-proof',record_hash,normalized_data,archive_type from public.eobra_migration_records where id=$1 returning id", [id])).rows[0].id;
+      await db.query("insert into public.eobra_migration_ledger(company_id,run_id,record_id,entity,record_hash,targets,disposition) values($1,$2,$3,'raw_archive','hash-proof','{}','source_archive')", [A, RUN, duplicate]);
+      await db.exec("set role authenticated");
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      assert.equal(p.ok, false); assert.match(p.errors.join(" "), /ambiguidade/);
+    });
     await isolated("migration enables no policy; index mapping requires reviewed IDs and copies exact history", async () => {
       assert.equal((await db.query("select count(*)::int n from public.receivable_correction_policies")).rows[0].n, 0);
       const preview = await rpc(db, "preview_eobra_correction_index", [A, SOURCE_INDEX, IA]);
