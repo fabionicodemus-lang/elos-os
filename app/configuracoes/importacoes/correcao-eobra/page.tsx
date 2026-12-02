@@ -93,6 +93,8 @@ export default async function EobraCorrectionPage({ searchParams }: { searchPara
         </div> : null}
       </section> : null}
 
+      {canReview ? <p><Link prefetch={false} className="elos-button" href="/configuracoes/importacoes/correcao-eobra/lotes">Conferir regras em lotes →</Link></p> : null}
+
       {policyPreview ? <section className="registry-table-panel eobra-card" id="revisao">
         <div className="section-heading"><div><span className="eobra-step">2 · Revisão da parcela</span><h2>{policyPreview.description}</h2></div><p>Vencimento {dateBR(policyPreview.due_date)} · corte {dateBR(policyPreview.reference_date)}</p></div>
         <dl className="eobra-totals"><div><dt>Principal preservado</dt><dd>{moneyBR(policyPreview.original_amount)}</dd></div><div><dt>Correção no corte</dt><dd>{moneyBR(policyPreview.correction_amount)}</dd></div><div><dt>Atualizado na origem</dt><dd>{moneyBR(policyPreview.current_amount)}</dd></div><div><dt>Conferência do cálculo</dt><dd>{moneyBR(policyPreview.calculation?.current_amount)}</dd></div></dl>
