@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { newIndexHistoryRows, parseIndexHistory } from "@/lib/cub-sc/history-import.mjs";
 
 const PATH = "/financeiro/indices-de-correcao";
 
@@ -16,6 +17,42 @@ function parseDecimal(value: FormDataEntryValue | null) {
   if (!raw) return Number.NaN;
   const normalized = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw;
   return Number(normalized);
+}
+
+export async function createCubIndex(formData: FormData) {
+  const {supabase,companyId,userId}=await requireCompanyPermission('indices.manage');
+  if(formData.get('company_id')!==companyId) redirect(pageUrl('A empresa selecionada mudou. Atualize a página.'));
+  const {error}=await supabase.from('correction_indices').upsert({company_id:companyId,code:'CUB-SC',name:'CUB-SC',value_type:'index_number',unit_label:'R$/m²',source_name:'Histórico conferido pela construtora',status:'active',created_by:userId},{onConflict:'company_id,code',ignoreDuplicates:true});
+  if(error) redirect(pageUrl(error.message));
+  revalidatePath(PATH);
+  redirect(pageUrl('Cadastro CUB-SC disponível. Importe e confira a série mensal antes de vincular parcelas.','success'));
+}
+
+export async function importCorrectionHistory(formData: FormData) {
+  const {supabase,companyId,userId}=await requireCompanyPermission('indices.manage');
+  if(formData.get('company_id')!==companyId) redirect(pageUrl('A empresa selecionada mudou. Atualize a página.'));
+  const indexId=String(formData.get('correction_index_id')??'');
+  const source=String(formData.get('source_notes')??'').trim();
+  if(!source||source.length>1000||formData.get('confirm_review')!=='on') redirect(pageUrl('Informe a origem e confirme a conferência do histórico.'));
+  const {data:index,error:indexError}=await supabase.from('correction_indices').select('id,code,value_type').eq('id',indexId).eq('company_id',companyId).eq('status','active').maybeSingle();
+  if(indexError||!index) redirect(pageUrl('Índice indisponível na empresa ativa.'));
+  let rows: {reference_month:string;value:string}[];
+  try { rows=parseIndexHistory(String(formData.get('history')??''),index.value_type); }
+  catch(error) { redirect(pageUrl(error instanceof Error?error.message:'Histórico inválido.')); }
+  const {data:existing,error:readError}=await supabase.from('correction_index_values').select('reference_month,value').eq('company_id',companyId).eq('correction_index_id',index.id).gte('reference_month',rows[0].reference_month).lte('reference_month',rows[rows.length-1].reference_month).limit(600);
+  if(readError) redirect(pageUrl('Não foi possível conferir os valores existentes.'));
+  let pending: typeof rows;
+  try {pending=newIndexHistoryRows(rows,existing??[]);}
+  catch(error) {redirect(pageUrl(error instanceof Error?error.message:'Conflito no histórico.'));}
+  if(pending.length) {
+    // One INSERT is atomic. A concurrent conflicting insert fails rather than
+    // overwriting a historical month or partially writing this batch.
+    const {error}=await supabase.from('correction_index_values').insert(pending.map(row=>({...row,company_id:companyId,correction_index_id:index.id,notes:source,created_by:userId})));
+    if(error) redirect(pageUrl(error.code==='23505'?'O histórico mudou durante a conferência. Confira e envie novamente.':error.message));
+  }
+  revalidatePath(PATH);
+  revalidatePath('/configuracoes/importacoes/correcao-eobra');
+  redirect(pageUrl(`${index.code}: ${pending.length} competências incluídas; ${rows.length-pending.length} já iguais. Vincule e confira as regras das parcelas para habilitar sua continuidade.`,'success'));
 }
 
 export async function saveCorrectionIndexValue(formData: FormData) {
