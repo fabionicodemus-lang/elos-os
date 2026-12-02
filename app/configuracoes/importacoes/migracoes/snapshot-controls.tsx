@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useFormStatus } from 'react-dom';
 import { cancelEobraSnapshot } from './actions';
+import { snapshotBatchLimit } from '@/lib/eobra-import/snapshot-batch.mjs';
 import { type SnapshotProgress } from './snapshot-presentation';
 
 function CancelButton() {
@@ -31,12 +32,17 @@ export function SnapshotControls({ companyId, runId, previewHash, canPromote, ca
     setBusy(true); setError(''); setPausePending(false);
     try {
       let previous = '';
+      let batchLimit = snapshotBatchLimit(operation);
       while (!stopAfterBatch.current) {
         const response = await fetch('/api/imports/eobra/snapshot/process', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ company_id: companyId, run_id: runId, operation, preview_hash: previewHash, confirm_review: approved }),
+          body: JSON.stringify({ company_id: companyId, run_id: runId, operation, preview_hash: previewHash, confirm_review: approved, batch_limit: batchLimit }),
         });
-        const result = await response.json();
+        const result = await response.json().catch(() => { throw new Error('A resposta do lote foi interrompida. Confira o progresso salvo antes de retomar.'); });
+        if (response.status === 409 && result.rolled_back === true && [1, 2, 5, 10].includes(result.retry_limit) && result.retry_limit < batchLimit) {
+          batchLimit = result.retry_limit;
+          continue;
+        }
         if (!response.ok || !result.progress) throw new Error(result.error ?? 'Não foi possível atualizar o lote. Retome pelo progresso salvo.');
         const next = result.progress as SnapshotProgress;
         setProgress(next);

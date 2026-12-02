@@ -4,7 +4,7 @@ import { assertImportOrigin, getImportWorkspace, ImportRequestError, safeImportD
 import { readSnapshotControl } from '@/lib/eobra-import/snapshot-request.mjs';
 import { isUuid } from '@/lib/eobra-import/resolution.mjs';
 import { loadEobraSnapshotPart } from '@/lib/eobra-import/snapshot-server';
-import { committedSnapshotProgress, promoteSnapshotBatch, validateSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
+import { committedSnapshotProgress, promoteSnapshotBatch, validateSnapshotBatch, snapshotBatchLimit, smallerSnapshotBatchLimit } from '@/lib/eobra-import/snapshot-batch.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -22,6 +22,7 @@ export async function POST(request: Request) {
       throw new ImportRequestError('A empresa ou a coleta selecionada mudou. Atualize a página.', 409);
     }
     const runId = String(control.run_id);
+    const limit = snapshotBatchLimit(control.operation, control.batch_limit);
     if (control.operation !== 'prepare' && control.operation !== 'promote') throw new ImportRequestError('Etapa de migração inválida.');
     const run = await workspace.supabase.from('eobra_migration_runs').select('id,source_storage_path').eq('id', control.run_id).eq('company_id', workspace.companyId).maybeSingle();
     if (run.error || !run.data) throw new ImportRequestError('A coleta não está disponível na empresa selecionada.', 404);
@@ -43,17 +44,19 @@ export async function POST(request: Request) {
       else if (progress.next_step === 'append') result = await workspace.supabase.rpc('append_eobra_snapshot', { ...argumentsForRun, p_limit: 50 });
       else if (progress.next_step === 'finish_append') result = await workspace.supabase.rpc('finish_eobra_snapshot_append', argumentsForRun);
       else if (progress.next_step === 'validate') result = await validateSnapshotBatch((limit: number) =>
-        workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: limit }));
+        workspace.supabase.rpc('validate_eobra_snapshot_chunk', { ...argumentsForRun, p_limit: limit }), limit);
       else if (progress.next_step === 'seal') result = await workspace.supabase.rpc('seal_eobra_snapshot', argumentsForRun);
     } else if (progress.next_step === 'promote') {
       if (typeof control.preview_hash !== 'string' || !/^[a-f0-9]{64}$/.test(control.preview_hash)) throw new ImportRequestError('A revisão mudou. Atualize a página antes de importar.', 409);
       if (progress.status === 'ready' && control.confirm_review !== true) throw new ImportRequestError('Confira a revisão antes de iniciar a importação.');
       result = await promoteSnapshotBatch((limit: number) => workspace.supabase.rpc('promote_eobra_snapshot_chunk', {
         p_run_id: control.run_id, p_preview_hash: control.preview_hash, p_limit: limit,
-      }));
+      }), limit);
     } else if (progress.status === 'building') {
       throw new ImportRequestError('Conclua a preparação e confira a revisão antes de importar.', 409);
     }
+    const retryLimit = smallerSnapshotBatchLimit(control.operation, limit, result?.error);
+    if (retryLimit !== null) return NextResponse.json({ error: 'O lote excedeu o tempo disponível. A próxima tentativa será menor.', rolled_back: true, retry_limit: retryLimit }, { status: 409, headers: { 'Cache-Control': 'no-store' } });
     if (result?.error) throw new ImportRequestError(batchError(result.error), 400);
     let updated = committedSnapshotProgress(result, runId) as Progress | null;
     if (!updated) {
