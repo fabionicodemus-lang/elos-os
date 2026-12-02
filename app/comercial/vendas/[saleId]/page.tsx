@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { ContractAdjustmentForm } from "@/components/contract-adjustment-form";
+import { EobraSaleDetails } from "@/components/eobra-sale-details";
 import type { ContractAdjustment, AdjustmentCalculation } from "@/lib/contract-adjustments/types";
 import { updateSale } from "../actions";
 import {
@@ -347,6 +348,8 @@ export default async function SaleDetailPage({
         </details> : null}
         {policyHistoryResult.data?.length ? <details><summary>Histórico de condições</summary><ul>{policyHistoryResult.data.map(p => <li key={p.id}>{new Date(p.created_at).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · {p.mode === "none" ? "Sem reajuste" : p.mode === "pending" ? "Aguardando negociação" : "Reajuste em duas fases"} · {p.reason}</li>)}</ul></details> : null}
       </section>
+
+      {importedPolicy ? <EobraSaleDetails supabase={supabase} companyId={companyId} projectId={sale.project_id} saleId={saleId} /> : null}
 
       <section className="sale-detail-columns">
         <details className="registry-create sale-edit-panel" open={summary.total_count === 0}>
