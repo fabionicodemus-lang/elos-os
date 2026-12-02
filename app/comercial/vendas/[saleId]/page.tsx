@@ -272,6 +272,8 @@ export default async function SaleDetailPage({
   const reportHref = `${returnPath}${fromReceivables ? "?origem=receber" : ""}`;
   const backHref = fromReceivables ? "/financeiro/contas-a-receber" : "/comercial/vendas";
   const backLabel = fromReceivables ? "Voltar a Contas a Receber" : "Voltar às vendas";
+  const editHref = `${returnPath}?modo=editar${fromReceivables?"&origem=receber":""}`;
+  const editWorkspaceHref = `/api/workspace/select?${new URLSearchParams({company_id:companyId,project_id:sale.project_id,return_to:editHref}).toString()}`;
 
   if (!editing) {
     const report = canViewPlan ? buildSaleReport(receivables,today) : null;
@@ -282,7 +284,9 @@ export default async function SaleDetailPage({
     return <AppShell activeGroup={fromReceivables?"finance":"commercial"} activeItem={fromReceivables?"receivables":"sales"} eyebrow="Comercial · Espelho de venda" title={`Venda ${sale.number}`} description={`${company.name} · ${project?.name ?? "Empreendimento"}`} actions={<>
       <Link prefetch={false} className="elos-button" href={backHref}>{backLabel}</Link>
       <SalePrintButton disabled={!report || Boolean(saleUnitsResult.error)} />
-      {(canEditSale||canManagePlan) ? <Link prefetch={false} className="elos-button primary" href={`${returnPath}?modo=editar${fromReceivables?"&origem=receber":""}`}>Editar venda</Link> : null}
+      {(canEditSale||canManagePlan) ? projectId===sale.project_id
+        ? <Link prefetch={false} className="elos-button primary" href={editHref}>Editar venda</Link>
+        : <a className="elos-button primary" href={editWorkspaceHref}>Editar venda</a> : null}
     </>}>
       {messages.error?<div className="auth-message error workspace-message">{messages.error}</div>:null}
       {messages.success?<div className="auth-message success workspace-message">{messages.success}</div>:null}

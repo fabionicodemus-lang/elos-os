@@ -36,7 +36,7 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
   '../actions':{updateSale:()=>{}},'./print-button':{SalePrintButton:({disabled})=>h('button',{disabled},'Imprimir relatório / PDF')},
   '@/app/comercial/planos-de-pagamento/actions':{cancelReceivable:()=>{},createReceivableSeries:()=>{},markReceivablePaid:()=>{}}
  };
- vm.runInNewContext(compiled,{exports:loaded.exports,module:loaded,require:name=>mock[name]??require(name),Intl,Date,Map,Number,Boolean,Error});
+ vm.runInNewContext(compiled,{exports:loaded.exports,module:loaded,require:name=>mock[name]??require(name),Intl,Date,Map,Number,Boolean,Error,URLSearchParams});
  const jsx=await loaded.exports.default({params:Promise.resolve({saleId:id}),searchParams:Promise.resolve({modo,origem})});
  return {html:renderToStaticMarkup(jsx),calls};
 }
@@ -51,7 +51,7 @@ test('default sale page is a printable read-only mirror and keeps receivable sco
 test('edit mode is explicit and respects project and permission boundaries',async()=>{
  const edit=await renderPage({modo:'editar'});assert.match(edit.html,/Salvar alterações da venda/);assert.match(edit.html,/Adicionar parcelas à venda/);assert.doesNotMatch(edit.html,/Imprimir relatório/);
  const readonly=await renderPage({modo:'editar',canEdit:false,canManage:false});assert.match(readonly.html,/somente para consulta/);assert.doesNotMatch(readonly.html,/Salvar alterações da venda/);
- const other=await renderPage({modo:'editar',activeProject:'other'});assert.match(other.html,/Selecione o empreendimento/);assert.doesNotMatch(other.html,/<form/);
+ const other=await renderPage({modo:'editar',activeProject:'other'});assert.match(other.html,/Selecione o empreendimento/);assert.doesNotMatch(other.html,/<form/);assert.match(other.html,/\/api\/workspace\/select\?company_id=company-fixture&amp;project_id=project-fixture/);
 });
 test('without financial permission the report never displays misleading zero balances or queries titles',async()=>{
  const result=await renderPage({canEdit:false,canManage:false,canView:false});assert.match(result.html,/não possui acesso às informações financeiras/);assert.doesNotMatch(result.html,/Total recebido/);assert.match(result.html,/<button disabled=""/);assert.ok(!result.calls.some(c=>c.table==='receivables'));
