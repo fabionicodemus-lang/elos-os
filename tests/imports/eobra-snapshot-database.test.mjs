@@ -31,6 +31,37 @@ function record(entity, sourceId, normalized, links = [], project = null) {
   return { entity, sourceId, ...(project ? { sourceProjectId: project } : {}), raw: { source: sourceId, observed: normalized }, normalized, links };
 }
 
+test("explicitly unavailable historical account preserves payment without cash posting and rejects contradictions", async () => {
+  const db = await fixture();
+  try {
+    for (const suffix of ["_finance_partial_settlements.sql", "_eobra_snapshot_promotion.sql", "_commercial_sale_units_eobra.sql", "_eobra_snapshot_resumable.sql", "_eobra_snapshot_parts.sql", "_eobra_snapshot_unit_mapping.sql", "_eobra_unknown_source_account_status.sql", "_eobra_resolve_native_targets_once.sql", "_eobra_unavailable_historical_account.sql"]) await applyMigration(db, suffix);
+    const items = records("missingaccount");
+    items.push(financial("receivable", "titlemissingaccount", { status: "paid", paid_amount: "100.00", balance_amount: "0.00" }, [{ entity: "sale", sourceId: "salemissingaccount", role: "sale" }]));
+    const event = record("settlement", "paymentmissingaccount", { kind: "payment", amount: "100.00", occurred_on: "2026-10-10", medium: "bank" }, [{ entity: "receivable", sourceId: "titlemissingaccount", role: "installment" }], "p1");
+    items.push(event);
+    const rejected = await stage(db, items);
+    assert.equal((await run(db, rejected)).status, "review");
+    await assert.rejects(promote(db, rejected), /pendências/);
+    event.normalized.account_reference_provenance = "not_exposed_by_source";
+    const id = await stage(db, items);
+    assert.equal((await run(db, id)).status, "ready");
+    const previewHash = (await run(db, id)).preview_hash;
+    await setTenant(db, B, UB);
+    await assert.rejects(promote(db, id, previewHash), /permiss|indispon|encontrad|autoriz/i);
+    await setTenant(db, A, UA);
+    await promote(db, id);
+    await promote(db, id);
+    const rows = (await db.query("select account_id,amount::text,details->>'account_reference_provenance' provenance from public.eobra_source_events")).rows;
+    assert.deepEqual(rows, [{ account_id: null, amount: "100.00", provenance: "not_exposed_by_source" }]);
+    assert.equal(await count(db, "finance_bank_accounts"), 0);
+    assert.equal(await count(db, "finance_bank_transactions"), 0);
+    items.push(record("bank_account", "contradictory-account", { name: "Synthetic", currency: "BRL", status: "active" }));
+    event.links.push({ entity: "bank_account", sourceId: "contradictory-account", role: "account" });
+    const conflict = await stage(db, items);
+    assert.equal((await run(db, conflict)).status, "review");
+  } finally { await db.close(); }
+});
+
 test("resolved ledger lookups preserve tenant, project, permission and source identity checks", async () => {
   const db = await fixture();
   try {

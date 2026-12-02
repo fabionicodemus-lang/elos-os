@@ -162,6 +162,17 @@ As telas de carteiras, detalhe da venda, fluxo, relatórios e dashboard, além d
 
 ## Verificação
 
+### Identidade de conta ausente na origem
+
+Uma baixa histórica bancária ou de caixa pode declarar
+`account_reference_provenance: "not_exposed_by_source"` quando a origem não expõe
+uma identidade de conta utilizável. O coletor deve preservar a evidência e eventual
+rótulo bruto. Essa declaração exige ausência de vínculo `account`; não permite
+ignorar uma conta explicitamente vinculada nem alterar meio, valor ou data.
+O evento permanece no histórico com conta nula e aviso de conta não identificada.
+Não cria conta operacional, movimento bancário nem conciliação por nome.
+Sem essa declaração explícita, a falta de conta continua bloqueando a importação.
+
 ```sh
 node --test tests/imports/eobra-financial.test.mjs
 node --test tests/imports/eobra-snapshot.test.mjs tests/finance/partial-*.test.mjs
