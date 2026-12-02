@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
-import { configureCubAutomation, saveCorrectionIndexValue } from "./actions";
+import { configureCubAutomation, createCubIndex, importCorrectionHistory, saveCorrectionIndexValue } from "./actions";
 import { cubWindow } from "@/lib/cub-sc/source.mjs";
 
 type CorrectionIndex = {
@@ -116,7 +116,9 @@ export default async function CorrectionIndicesPage({
   const errors: Record<string, string> = { not_published: "Publicação do mês ainda não localizada", invalid_source: "Formato da fonte mudou; conferir", source_unavailable: "Fonte indisponível na última consulta", variation_review: "Variação elevada; conferir antes de aplicar", value_conflict: "O valor cadastrado diverge da publicação; conferir", application_failed: "A aplicação do índice exige conferência" };
   const autoStatus = !automation?.enabled ? "Desativada" : automation.last_application_month === window.month ? "Atualizado · busca encerrada neste mês" : automation.last_error && automation.last_error !== "not_published" ? errors[automation.last_error] ?? "Conferência necessária" : window.open ? "Aguardando publicação · busca de hora em hora" : "Janela encerrada · mês atual sem atualização automática";
   const defaultMonth = new Date().toISOString().slice(0, 7);
-  const years = Array.from({ length: 12 }, (_, index) => currentYear + 1 - index);
+  const {data:earliest}=await supabase.from('correction_index_values').select('reference_month').eq('company_id',companyId).order('reference_month').limit(1);
+  const firstYear=Math.min(currentYear-10,Number(earliest?.[0]?.reference_month.slice(0,4)??currentYear));
+  const years = Array.from({ length: currentYear+2-firstYear }, (_, index) => currentYear + 1 - index);
 
   return (
     <AppShell
@@ -127,6 +129,24 @@ export default async function CorrectionIndicesPage({
       description={`${company.name} · cadastro mensal usado nos planos de pagamento e contratos.`}
       actions={
         <>
+          {canManage ? <section className="registry-table-panel">
+            <div className="section-heading"><div><span>Implantação e histórico</span><h2>Importar série mensal conferida</h2></div></div>
+            {!indices.some(index=>index.code==='CUB-SC') ? <form action={createCubIndex}><input type="hidden" name="company_id" value={companyId}/><button className="elos-button" type="submit">Cadastrar índice CUB-SC</button></form> : null}
+            <details className="registry-create"><summary>Importar histórico mensal</summary>
+              <form action={importCorrectionHistory}>
+                <input type="hidden" name="company_id" value={companyId}/>
+                <div className="registry-form-grid">
+                  <label>Índice do histórico<select name="correction_index_id" required defaultValue=""><option value="" disabled>Selecione</option>{activeIndices.map(index=><option key={index.id} value={index.id}>{index.code} · {index.unit_label}</option>)}</select></label>
+                  <label>Origem e data da conferência<input name="source_notes" maxLength={1000} required placeholder="Sistema ou publicação e data da captura"/></label>
+                  <label className="registry-wide">Competências e valores<textarea name="history" rows={10} maxLength={50000} required placeholder={'2026-11;3182,95\n2026-12;3195,36'}/></label>
+                </div>
+                <p>Uma linha por mês, no formato AAAA-MM;valor. A série deve ser contínua, com até 600 competências. Meses iguais são preservados; divergências impedem o envio completo.</p>
+                <label className="eobra-checkbox"><input type="checkbox" name="confirm_review" required/>Conferi a identidade do índice, as competências e os valores da origem.</label>
+                <p>O histórico fica disponível para consulta. O vínculo e a continuidade das parcelas importadas exigem a conferência de suas regras.</p>
+                <button className="elos-button primary" type="submit">Importar histórico conferido</button>
+              </form>
+            </details>
+          </section> : null}
           <Link prefetch={false} className="elos-button" href="/comercial/vendas">Vendas</Link>
           <Link prefetch={false} className="elos-button" href="/comercial/planos-de-pagamento">Contas a receber</Link>
         </>
