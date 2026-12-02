@@ -408,6 +408,61 @@
   margin-top: 18px;
 }
 
+.sale-report-page { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+.sale-report-page > .registry-table-panel { margin-top: 0; min-width: 0; }
+.sale-report-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 15px 22px; margin: 0; padding: 0 2px; }
+.sale-report-fields div { min-width: 0; overflow-wrap: anywhere; }
+.sale-report-fields dt { font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 650; }
+.sale-report-fields dd { margin: 5px 0 0; font-size: 14px; font-weight: 650; }
+.sale-report-totals { margin-top: 0; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.sale-report-note { margin: 8px 0; color: var(--muted); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.sale-report-grid th, .sale-report-grid td { font-variant-numeric: tabular-nums; }
+.sale-report-grid td { white-space: normal; }
+.sale-report-parcels { min-width: 1080px; }
+.sale-report-grid tfoot th { font-weight: 750; background: var(--brand-soft); color: var(--foreground); }
+.sale-report-footer { text-align: right; color: var(--muted); font-size: 11px; margin: 0 0 12px; }
+
+@media (max-width: 840px) {
+  .sale-report-totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 480px) {
+  .sale-report-fields, .sale-report-totals { grid-template-columns: 1fr; }
+}
+
+/* Print only the actual read-only mirror, not the app navigation or edit forms.
+   Landscape keeps the nine installment columns readable; header repeats. */
+@media print {
+  @page sale-report { size: A4 landscape; margin: 11mm; }
+  body:has(.sale-report-page) { margin: 0; background: white; }
+  body:has(.sale-report-page) .elos-main { height: auto !important; overflow: visible !important; background: white !important; }
+  body:has(.sale-report-page) .elos-app-shell { min-height: 0 !important; background: white !important; }
+  body:has(.sale-report-page) .elos-module-content > :not(.sale-report-page) { display: none !important; }
+  body:has(.sale-report-page) .elos-module-content { width: auto !important; padding: 0 !important; }
+  .sale-report-page { page: sale-report; display: block; width: 100%; color: #172021; font-size: 10pt; }
+  .sale-report-page .registry-table-panel { padding: 8px 0; margin: 0 0 8px; box-shadow: none; border: 0; border-bottom: 1px solid #ccc; border-radius: 0; overflow: visible; }
+  .sale-report-page .sale-report-identification, .sale-report-page .sale-report-compact, .sale-report-page .sale-report-totals { break-inside: avoid; }
+  .sale-report-page .section-heading { margin: 0 0 8px; break-after: avoid; }
+  .sale-report-page .section-heading h2 { font-size: 13pt; }
+  .sale-report-page .section-heading p { font-size: 9pt; }
+  .sale-report-fields { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px 14px; }
+  .sale-report-fields dt { font-size: 8pt; }
+  .sale-report-fields dd { font-size: 9pt; margin-top: 2px; }
+  .sale-report-totals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-bottom: 8px; }
+  .sale-report-totals article { padding: 8px; border-radius: 5px; box-shadow: none; }
+  .sale-report-totals strong { font-size: 14pt; }
+  .sale-report-note, .sale-report-footer { font-size: 8pt; }
+  .sale-report-page .registry-table-wrap { overflow: visible !important; width: 100%; max-width: none; }
+  .sale-report-page .registry-table { width: 100% !important; min-width: 0 !important; table-layout: auto; font-size: 8pt; }
+  .sale-report-page .registry-table th, .sale-report-page .registry-table td { padding: 5px 4px !important; white-space: normal !important; overflow-wrap: anywhere; font-size: 8pt; }
+  .sale-report-page .registry-table small { font-size: 7pt; }
+  .sale-report-page .registry-table thead { display: table-header-group; }
+  .sale-report-page .registry-table tfoot { display: table-row-group; }
+  .sale-report-page .registry-table tr { break-inside: avoid; }
+  .sale-report-page .status-badge { font-size: 7pt; padding: 2px 4px; }
+  .sale-report-page .registry-table th { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .sale-report-no-print { display: none !important; }
+}
+
 .sales-table {
   min-width: 1420px;
 }

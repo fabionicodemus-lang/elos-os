@@ -219,7 +219,7 @@ export default async function SalesPage({
                         <td>{sale.broker_name || "—"}</td>
                         <td><span className={`status-badge ${sale.status}`}>{sale.status === "active" ? "Ativa" : "Cancelada"}</span></td>
                         <td><span className={`status-badge ${sale.payment_plan_available ? "active" : "inactive"}`}>{sale.payment_plan_available ? "Disponível" : "A detalhar"}</span></td>
-                        <td><Link prefetch={false} className="table-action table-action-link" href={`/comercial/vendas/${sale.id}`}>Editar venda</Link></td>
+                        <td><Link prefetch={false} className="table-action table-action-link" href={`/comercial/vendas/${sale.id}`}>Abrir venda</Link></td>
                       </tr>
                     );
                   })}

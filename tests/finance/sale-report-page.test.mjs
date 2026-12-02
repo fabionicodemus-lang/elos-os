@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+import ts from 'typescript';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import * as balances from '../../lib/finance/title-balances.mjs';
+import * as report from '../../lib/finance/sale-report.mjs';
+
+const require=createRequire(import.meta.url);
+const id='sale-fixture',project='project-fixture',company='company-fixture';
+const source=readFileSync(new URL('../../app/comercial/vendas/[saleId]/page.tsx',import.meta.url),'utf8');
+const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const h=React.createElement;
+const sale={id,project_id:project,client_id:'client',unit_id:'unit',number:'001',contract_number:'C-001',sale_date:'2025-09-10',total_amount:300,commission_pct:5,commission_amount:15,status:'active',notes:'Observação fictícia',clients:{id:'client',name:'Cliente teste',tax_id:'000'},units:{id:'unit',code:'101',status:'sold'},projects:{id:project,name:'Obra teste',code:'TEST'}};
+const parcels=[{id:'p1',category:'entry',description:'Sinal',sequence_number:1,sequence_total:1,due_date:'2025-10-01',amount:100,adjusted_amount:100,status:'paid',paid_amount:100,paid_at:'2025-10-01',correction_amount:0},{id:'p2',category:'monthly',description:'Mensais',sequence_number:1,sequence_total:2,due_date:'2025-11-01',amount:100,adjusted_amount:120,status:'open',paid_amount:30,correction_amount:20,adjustment_index:'CUB-SC'},{id:'p3',category:'monthly',description:'Mensais',sequence_number:2,sequence_total:2,due_date:'2099-12-01',amount:100,adjusted_amount:120,status:'open',paid_amount:null,correction_amount:20,adjustment_index:'CUB-SC'}];
+
+export async function renderPage({modo,origem,canEdit=true,canManage=true,canView=true,activeProject=project,rows=parcels}={}){
+ const calls=[];const loaded={exports:{}};
+ const data={sales:[sale],clients:[sale.clients],units:[sale.units],receivables:rows,correction_indices:[],finance_bank_accounts:[],commercial_sale_units:[],contract_adjustment_versions:[]};
+ const supabase={from(table){
+  const call={table,filters:{}};calls.push(call);
+  const query={select:()=>query,eq:(k,v)=>{call.filters[k]=v;return query;},neq:()=>query,order:()=>query,limit:()=>query,maybeSingle:async()=>({data:data[table]?.[0]??null,error:null}),range:async()=>({data:data[table]??[],error:null}),then:resolve=>Promise.resolve({data:data[table]??[],error:null}).then(resolve)};return query;
+ },rpc:async(_name,args)=>({data:args.target_permission==='sales.manage'?canEdit:args.target_permission==='receivables.manage'?canManage:args.target_permission==='receivables.view'?canView:{total_count:3},error:null})};
+ const mock={
+  '@/lib/finance/title-balances.mjs':balances,'@/lib/finance/sale-report.mjs':report,
+  '@/lib/finance/payment-history':{loadCompleteFinanceRows:q=>q.range(0,999)},
+  'next/link':{default:({href,children,...props})=>h('a',{...props,href,prefetch:undefined},children)},
+  'next/navigation':{notFound:()=>{throw Error('not found');}},
+  '@/components/app-shell':{AppShell:({actions,children})=>h('div',{className:'elos-app-shell'},h('aside',{className:'elos-sidebar'},'Navegação'),h('main',{className:'elos-main'},h('div',{className:'elos-module-content'},h('header',{className:'elos-page-top'},actions),children)))},
+  '@/lib/workspace':{requireCompanyPermission:async permission=>{assert.equal(permission,'sales.view');return {supabase,company:{name:'Construtora teste'},companyId:company,roleKey:'financial',projectId:activeProject};}},
+  '@/components/contract-adjustment-form':{ContractAdjustmentForm:()=>h('form',null,'Regra contratual')},
+  '@/components/eobra-sale-details':{EobraSaleDetails:()=>null},
+  '../actions':{updateSale:()=>{}},'./print-button':{SalePrintButton:({disabled})=>h('button',{disabled},'Imprimir relatório / PDF')},
+  '@/app/comercial/planos-de-pagamento/actions':{cancelReceivable:()=>{},createReceivableSeries:()=>{},markReceivablePaid:()=>{}}
+ };
+ vm.runInNewContext(compiled,{exports:loaded.exports,module:loaded,require:name=>mock[name]??require(name),Intl,Date,Map,Number,Boolean,Error});
+ const jsx=await loaded.exports.default({params:Promise.resolve({saleId:id}),searchParams:Promise.resolve({modo,origem})});
+ return {html:renderToStaticMarkup(jsx),calls};
+}
+
+test('default sale page is a printable read-only mirror and keeps receivable scope',async()=>{
+ const {html,calls}=await renderPage({origem:'receber'});
+ assert.match(html,/Espelho da venda 001/);assert.match(html,/Imprimir relatório \/ PDF/);assert.match(html,/Editar venda/);assert.match(html,/Voltar a Contas a Receber/);
+ assert.match(html,/Total recebido/);assert.match(html,/Parcial · vencida/);assert.match(html,/CUB-SC/);assert.doesNotMatch(html,/<form/);
+ assert.deepEqual(calls.find(c=>c.table==='receivables').filters,{company_id:company,project_id:project,sale_id:id});
+ assert.ok(!calls.some(c=>c.table==='clients'||c.table==='finance_bank_accounts'));
+});
+test('edit mode is explicit and respects project and permission boundaries',async()=>{
+ const edit=await renderPage({modo:'editar'});assert.match(edit.html,/Salvar alterações da venda/);assert.match(edit.html,/Adicionar parcelas à venda/);assert.doesNotMatch(edit.html,/Imprimir relatório/);
+ const readonly=await renderPage({modo:'editar',canEdit:false,canManage:false});assert.match(readonly.html,/somente para consulta/);assert.doesNotMatch(readonly.html,/Salvar alterações da venda/);
+ const other=await renderPage({modo:'editar',activeProject:'other'});assert.match(other.html,/Selecione o empreendimento/);assert.doesNotMatch(other.html,/<form/);
+});
+test('without financial permission the report never displays misleading zero balances or queries titles',async()=>{
+ const result=await renderPage({canEdit:false,canManage:false,canView:false});assert.match(result.html,/não possui acesso às informações financeiras/);assert.doesNotMatch(result.html,/Total recebido/);assert.match(result.html,/<button disabled=""/);assert.ok(!result.calls.some(c=>c.table==='receivables'));
+});
+test('long installment plans retain every row for printing',async()=>{
+ const rows=Array.from({length:120},(_,i)=>({...parcels[1],id:`long-${i}`,description:`Parcela-teste-${i+1}`,sequence_number:i+1,sequence_total:120}));
+ const {html}=await renderPage({rows});assert.match(html,/120\/120/);assert.equal((html.match(/Parcela-teste-/g)??[]).length,120);
+});
