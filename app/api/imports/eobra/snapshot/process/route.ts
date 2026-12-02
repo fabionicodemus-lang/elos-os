@@ -4,7 +4,7 @@ import { assertImportOrigin, getImportWorkspace, ImportRequestError, safeImportD
 import { readSnapshotControl } from '@/lib/eobra-import/snapshot-request.mjs';
 import { isUuid } from '@/lib/eobra-import/resolution.mjs';
 import { loadEobraSnapshotPart } from '@/lib/eobra-import/snapshot-server';
-import { promoteSnapshotBatch, validateSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
+import { committedSnapshotProgress, promoteSnapshotBatch, validateSnapshotBatch } from '@/lib/eobra-import/snapshot-batch.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     const before = await workspace.supabase.rpc('eobra_snapshot_progress', { p_run_id: control.run_id });
     if (before.error || !before.data) throw new ImportRequestError(batchError(before.error), 400);
     const progress = before.data as Progress;
-    let result: { error: { message: string; code?: string } | null } | null = null;
+    let result: { data?: unknown; error: { message: string; code?: string } | null } | null = null;
     if (control.operation === 'prepare') {
       const argumentsForRun = { p_run_id: control.run_id };
       if (progress.next_step === 'upload_part') {
@@ -55,9 +55,12 @@ export async function POST(request: Request) {
       throw new ImportRequestError('Conclua a preparação e confira a revisão antes de importar.', 409);
     }
     if (result?.error) throw new ImportRequestError(batchError(result.error), 400);
-    const after = await workspace.supabase.rpc('eobra_snapshot_progress', { p_run_id: control.run_id });
-    if (after.error || !after.data) throw new ImportRequestError('O lote foi processado, mas não foi possível atualizar o progresso. Atualize a página para retomar.', 503);
-    const updated = after.data as Progress;
+    let updated = committedSnapshotProgress(result, runId) as Progress | null;
+    if (!updated) {
+      const after = await workspace.supabase.rpc('eobra_snapshot_progress', { p_run_id: control.run_id });
+      if (after.error || !after.data) throw new ImportRequestError('O lote foi processado, mas não foi possível atualizar o progresso. Atualize a página para retomar.', 503);
+      updated = after.data as Progress;
+    }
     if (updated.status === 'imported') {
       for (const path of ['/configuracoes/importacoes', '/configuracoes/importacoes/migracoes', '/cadastros/clientes', '/cadastros/fornecedores', '/empreendimentos/unidades', '/comercial/vendas', '/financeiro/contas-a-receber', '/financeiro/contas-a-pagar', '/financeiro/fluxo-de-caixa', '/financeiro/relatorios', '/dashboard']) revalidatePath(path);
     }
