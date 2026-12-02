@@ -34,17 +34,27 @@ export default async function CorrectionBatches({ searchParams }: { searchParams
       const targets = (ledger.data ?? []).map(item => item.targets?.receivables).filter(isUuid) as string[];
       const policies = targets.length ? await supabase.from('receivable_correction_policies').select('receivable_id,state').eq('company_id', companyId).in('receivable_id', targets) : { data: [], error: null };
       if (policies.error) unavailable = true;
-      if (!unavailable) for (let offset = 0; offset < page.length; offset += 5) {
-        const group = await Promise.all(page.slice(offset, offset + 5).map(async (item): Promise<Row> => {
+      if (!unavailable) {
+        const pending: { row: Row; receivable_id: string; source_record_id: string }[] = [];
+        for (const item of page) {
           const canonical = ledger.data?.find(entry => entry.source_id === item.source_id && entry.record_hash === item.record_hash);
           const id = canonical?.targets?.receivables;
-          if (!canonical || !isUuid(id)) return { sourceId: item.source_id, error: 'Vínculo canônico não conferido.' };
+          const row: Row = { sourceId: item.source_id };
+          rows.push(row);
+          if (!canonical || !isUuid(id)) { row.error = 'Vínculo canônico não conferido.'; continue; }
           const existing = policies.data?.find(policy => policy.receivable_id === id);
-          if (existing) return { sourceId: item.source_id, existing: existing.state };
-          const result = await supabase.rpc('preview_eobra_receivable_correction', { p_company_id: companyId, p_receivable_id: id, p_source_record_id: canonical.record_id });
-          return result.error || !result.data ? { sourceId: item.source_id, error: 'Prévia indisponível. Reabra a página para conferir.' } : { sourceId: item.source_id, preview: result.data as Preview };
-        }));
-        rows.push(...group);
+          if (existing) { row.existing = existing.state; continue; }
+          pending.push({ row, receivable_id: id, source_record_id: canonical.record_id });
+        }
+        if (pending.length) {
+          const result = await supabase.rpc('preview_eobra_correction_review', { p_company_id: companyId, p_items: pending.map(({ receivable_id, source_record_id }) => ({ receivable_id, source_record_id })) });
+          const previews = !result.error && Array.isArray(result.data) ? result.data as Preview[] : [];
+          for (const item of pending) {
+            const matches = previews.filter(preview => preview?.receivable_id === item.receivable_id && preview?.source_record_id === item.source_record_id);
+            if (previews.length !== pending.length || matches.length !== 1) item.row.error = 'Prévia indisponível. Reabra a página para conferir.';
+            else item.row.preview = matches[0];
+          }
+        }
       }
     }
   }
