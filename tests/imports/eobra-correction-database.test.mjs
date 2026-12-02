@@ -81,6 +81,7 @@ async function fixture() {
   await db.exec(permissionsMigration);
   await db.exec("alter table public.eobra_migration_records add column archive_type text not null default ''");
   await db.exec(readFileSync(new URL("20261202194000_eobra_correction_supplemental_evidence.sql", dir), "utf8"));
+  await db.exec(readFileSync(new URL("20261202203500_eobra_atomic_correction_review.sql", dir), "utf8"));
   await month(db, "2026-03-01");
   await tenant(db, A, UA);
   return db;
@@ -145,6 +146,44 @@ test("explicit native correction engine, real triggers and tenant boundaries", a
       await db.exec("set role authenticated");
       return id;
     }
+    await isolated("atomic review reuses the audited activation and idempotently preserves amounts", async () => {
+      await supplemental();
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      const items = [{ receivable_id: REC, source_record_id: SRC, preview_hash: p.preview_hash }];
+      const before = await title(db);
+      assert.deepEqual(await rpc(db, "activate_eobra_correction_review", [A, items]), { confirmed: 1 });
+      assert.deepEqual(await rpc(db, "activate_eobra_correction_review", [A, items]), { confirmed: 1 });
+      assert.equal((await title(db)).adjusted_amount, before.adjusted_amount);
+      assert.equal((await db.query("select count(*)::int n from public.receivable_correction_policies")).rows[0].n, 1);
+      assert.equal((await db.query("select count(*)::int n from public.receivable_correction_events where event_type='activated'")).rows[0].n, 1);
+    });
+    await isolated("failure in the second reviewed receipt rolls back the first activation", async () => {
+      await supplemental();
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      const items = [{ receivable_id: REC, source_record_id: SRC, preview_hash: p.preview_hash }, { receivable_id: 'aabbccdd-aaaa-4aaa-8aaa-aaaaaaaaaaaa', source_record_id: 'aabbccdd-bbbb-4bbb-8bbb-bbbbbbbbbbbb', preview_hash: p.preview_hash }];
+      await db.exec("savepoint failed_batch");
+      await assert.rejects(rpc(db, "activate_eobra_correction_review", [A, items]));
+      await db.exec("rollback to savepoint failed_batch");
+      assert.equal((await db.query("select count(*)::int n from public.receivable_correction_policies")).rows[0].n, 0);
+      assert.equal((await title(db)).correction_index_id, null);
+    });
+    await isolated("atomic review rejects oversized, repeated and altered input and preserves tenant permissions", async () => {
+      await supplemental();
+      const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);
+      const item = { receivable_id: REC, source_record_id: SRC, preview_hash: p.preview_hash };
+      for (const input of [null, {}, [], Array(26).fill(item), [item,item], [{...item,amount:1}], [{...item,preview_hash:'invalid'}]]) {
+        await db.exec("savepoint bad_input");
+        await assert.rejects(rpc(db, "activate_eobra_correction_review", [A, input]));
+        await db.exec("rollback to savepoint bad_input");
+      }
+      await tenant(db, B, UB);
+      await permissionDenied(db, () => rpc(db, "activate_eobra_correction_review", [A, [item]]));
+      await tenant(db);
+      await db.query("select set_config('test.denied','receivables.manage',false)");
+      await permissionDenied(db, () => rpc(db, "activate_eobra_correction_review", [A, [item]]));
+      await tenant(db);
+      assert.equal((await db.query("select has_function_privilege('anon','public.activate_eobra_correction_review(uuid,jsonb)','EXECUTE') ok")).rows[0].ok,false);
+    });
     await isolated("later audited evidence fills missing metadata without modifying the original snapshot or amount", async () => {
       const id = await supplemental();
       const p = await rpc(db, "preview_eobra_receivable_correction", [A, REC, SRC]);

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { requireCompanyPermission } from '@/lib/workspace';
 import { isUuid } from '@/lib/eobra-import/resolution.mjs';
-import { readCorrectionReview, activateReviewedCorrections } from '@/lib/eobra-import/correction-review.mjs';
+import { readCorrectionReview } from '@/lib/eobra-import/correction-review.mjs';
 import { safeImportDatabaseMessage } from '@/lib/eobra-import/server';
 
 const PATH = '/configuracoes/importacoes/correcao-eobra/lotes';
@@ -29,10 +29,9 @@ export async function activateCorrectionReview(form: FormData) {
   if (sourceRuns.error || source.data.some(row => !sourceRuns.data?.some(item => item.id === row.run_id))) redirect(destination('A origem de uma parcela não corresponde à coleta revisada.'));
   const selected = await supabase.from('eobra_migration_records').select('source_id,record_hash,project_id').eq('company_id', companyId).eq('run_id', runId).eq('entity', 'receivable').in('source_id', source.data.map(row => row.source_id));
   if (selected.error || source.data.some(row => !selected.data?.some(item => item.source_id === row.source_id && item.record_hash === row.record_hash && item.project_id === row.project_id))) redirect(destination('Uma parcela não pertence à coleta revisada.'));
-  const result = await activateReviewedCorrections(items, (item: Item) => supabase.rpc('activate_eobra_receivable_correction', {
-    p_company_id: companyId, p_receivable_id: item.receivable_id, p_source_record_id: item.source_record_id, p_preview_hash: item.preview_hash,
-  }));
+  const result = await supabase.rpc('activate_eobra_correction_review', { p_company_id: companyId, p_items: items });
   for (const path of [PATH, '/configuracoes/importacoes/correcao-eobra', '/financeiro/contas-a-receber']) revalidatePath(path);
-  if (result.error) redirect(destination(`${result.confirmed} parcela(s) confirmada(s) antes da interrupção. ${safeImportDatabaseMessage(result.error)} Reabra a conferência para ver o que foi gravado.`));
-  redirect(destination(`${result.confirmed} regra(s) confirmada(s). Os valores importados foram preservados; a atualização mensal continua na fila de correção.`, true));
+  if (result.error) redirect(destination(`${safeImportDatabaseMessage(result.error)} Reabra a conferência para verificar o resultado salvo antes de tentar novamente.`));
+  if (result.data?.confirmed !== items.length) redirect(destination('A resposta não confirmou o lote completo. Reabra a conferência para verificar o resultado salvo.'));
+  redirect(destination(`${result.data.confirmed} regra(s) confirmada(s). Os valores importados foram preservados; a atualização mensal continua na fila de correção.`, true));
 }
