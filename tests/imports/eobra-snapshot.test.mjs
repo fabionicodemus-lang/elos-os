@@ -92,6 +92,29 @@ function payment(snapshot, sourceId, amount, extra = {}) {
   snapshot.records.push(record("settlement", sourceId, { kind: "payment", amount, occurred_on: "2026-11-01", medium: "bank", ...extra }, "project-001", [link("receivable", "bill-001", "installment"), link("bank_account", "account-001", "account")]));
 }
 
+test("historical payment without source account requires explicit provenance and preserves its amount", () => {
+  const pack = fixture();
+  entry(pack, "receivable").normalized.paid_amount = "10.00";
+  entry(pack, "receivable").normalized.balance_amount = "100.00";
+  entry(pack, "receivable").normalized.status = "partial";
+  payment(pack, "missing-account", "10.00");
+  const event = entry(pack, "settlement");
+  event.links = event.links.filter(item => item.role !== "account");
+  coverageFor(pack);
+  assert.match(errors(inspectEobraSnapshot(pack)), /links.account/);
+  event.normalized.account_reference_provenance = "not_exposed_by_source";
+  const result = inspectEobraSnapshot(pack);
+  assert.equal(result.ok, true, errors(result));
+  const reviewed = entry(result, "settlement");
+  assert.equal(reviewed.normalized.amount, "10.00");
+  assert.ok(reviewed.warnings.some(warning => warning.includes("conta não identificada")));
+  event.links.push(link("bank_account", "account-001", "account"));
+  assert.match(errors(inspectEobraSnapshot(pack)), /account_reference_provenance/);
+  event.links = event.links.filter(item => item.role !== "account");
+  event.normalized.medium = "non_cash";
+  assert.match(errors(inspectEobraSnapshot(pack)), /account_reference_provenance/);
+});
+
 test("complete source graph has exact totals and never implies bank posting", () => {
   const input = fixture();
   const before = structuredClone(input);
