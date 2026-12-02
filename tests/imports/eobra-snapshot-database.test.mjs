@@ -62,6 +62,26 @@ test("explicitly unavailable historical account preserves payment without cash p
   } finally { await db.close(); }
 });
 
+test("source title closed by full discount preserves original value without inventing a cash payment", async () => {
+  const db = await fixture();
+  try {
+    for (const suffix of ["_finance_partial_settlements.sql", "_eobra_snapshot_promotion.sql", "_commercial_sale_units_eobra.sql", "_eobra_snapshot_resumable.sql", "_eobra_snapshot_parts.sql", "_eobra_snapshot_unit_mapping.sql", "_eobra_unknown_source_account_status.sql", "_eobra_resolve_native_targets_once.sql", "_eobra_unavailable_historical_account.sql", "_eobra_zero_closed_history.sql"]) await applyMigration(db, suffix);
+    const items = records("discount");
+    items.push(financial("receivable", "discount-title", { status: "paid", current_amount: "0.00", discount_amount: "100.00", paid_amount: "0.00", balance_amount: "0.00" }, [{ entity: "sale", sourceId: "salediscount", role: "sale" }]));
+    items.push(financial("receivable", "zero-title", { status: "paid", original_amount: "0.00", current_amount: "0.00", paid_amount: "0.00", balance_amount: "0.00" }, [{ entity: "sale", sourceId: "salediscount", role: "sale" }]));
+    const id = await stage(db, items);
+    assert.equal((await run(db, id)).status, "ready");
+    await promote(db, id); await promote(db, id);
+    const rows = (await db.query("select amount::text,adjusted_amount::text,paid_amount::text,status,paid_at from public.receivables order by amount desc")).rows;
+    assert.deepEqual(rows, [{ amount: "100.00", adjusted_amount: "0.00", paid_amount: "0.00", status: "paid", paid_at: null }, { amount: "0.00", adjusted_amount: "0.00", paid_amount: "0.00", status: "paid", paid_at: null }]);
+    assert.equal(await count(db, "finance_bank_transactions"), 0);
+    assert.equal(await count(db, "eobra_source_events"), 0);
+    const invalid = records("falsepaid");
+    invalid.push(financial("receivable", "false-paid", { status: "paid", paid_amount: "0.00", balance_amount: "0.00" }, [{ entity: "sale", sourceId: "salefalsepaid", role: "sale" }]));
+    assert.equal((await run(db, await stage(db, invalid))).status, "review");
+  } finally { await db.close(); }
+});
+
 test("resolved ledger lookups preserve tenant, project, permission and source identity checks", async () => {
   const db = await fixture();
   try {
