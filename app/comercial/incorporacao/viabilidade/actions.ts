@@ -120,6 +120,17 @@ export async function createFeasibilityStudy(formData: FormData) {
   go(detail(data.id), "Estudo criado. Preencha as premissas da permuta.");
 }
 
+export async function deleteFeasibilityStudy(formData: FormData) {
+  const studyId = text(formData, "study_id");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(studyId)) go(BASE, "Estudo inválido.", "error");
+  const { supabase, companyId } = await requireCompanyPermission("commercial.incorporation.manage");
+  const { error } = await supabase.rpc("commercial_delete_feasibility_study", { p_company_id: companyId, p_study_id: studyId });
+  if (error) go(BASE, error.message, "error");
+  refreshStudy(studyId);
+  revalidatePath("/elos-ia/acoes", "layout");
+  go(BASE, "Estudo excluído.");
+}
+
 export async function updateFeasibilityStudy(formData: FormData) {
   const studyId = text(formData, "study_id");
   const payload = studyPayload(formData);

@@ -920,3 +920,14 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.feasibility-row-actions { display: flex; align-items: flex-start; flex-direction: column; gap: 10px; white-space: nowrap; }
+.feasibility-row-actions small { color: #64736f; }
+.feasibility-delete-button { border: 0; background: none; color: #a52f2f; padding: 0; font: inherit; cursor: pointer; }
+.feasibility-delete-button:hover { text-decoration: underline; }
+.feasibility-delete-dialog { max-width: min(480px, calc(100vw - 32px)); padding: 28px; border: 1px solid #d9e4e0; border-radius: 16px; color: #142b26; margin: auto; box-shadow: 0 20px 70px #102b2633; }
+.feasibility-delete-dialog::backdrop { background: #0f1c1b80; }
+.feasibility-delete-dialog h2 { margin: 0 0 12px; font-size: 22px; }
+.feasibility-delete-dialog p { white-space: normal; line-height: 1.6; margin: 0 0 24px; }
+.feasibility-delete-confirm { border: 0; border-radius: 10px; padding: 12px 16px; background: #a52f2f; color: white; font: inherit; cursor: pointer; }
+.feasibility-delete-confirm:disabled { opacity: .6; cursor: wait; }

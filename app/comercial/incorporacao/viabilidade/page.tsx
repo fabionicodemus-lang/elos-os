@@ -2,6 +2,7 @@ import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { createFeasibilityStudy } from "./actions";
+import { DeleteStudyButton } from "./delete-study-button";
 import "./feasibility.css";
 
 function dateBR(value: string | null | undefined) {
@@ -11,7 +12,7 @@ function dateBR(value: string | null | undefined) {
 
 type Study = {
   id:string; name:string; code:string|null; city:string|null; state:string|null; status:string;
-  converted_project_id:string|null; updated_at:string; approved_at:string|null;
+  converted_project_id:string|null; updated_at:string; approved_at:string|null; approved_by:string|null;
   approved_metrics: Record<string, number | null> | null;
 };
 
@@ -19,8 +20,15 @@ export default async function FeasibilityListPage({ searchParams }: { searchPara
   const messages = await searchParams;
   const { supabase, company, companyId } = await requireCompanyPermission("commercial.incorporation.view");
   const { data, error } = await supabase.from("commercial_feasibility_studies")
-    .select("id,name,code,city,state,status,converted_project_id,updated_at,approved_at,approved_metrics")
+    .select("id,name,code,city,state,status,converted_project_id,updated_at,approved_at,approved_by,approved_metrics")
     .eq("company_id", companyId).order("updated_at", { ascending:false }).limit(200);
+  const [manage, profiles, budgets] = await Promise.all([
+    supabase.rpc("has_company_permission", { target_company_id: companyId, target_permission: "commercial.incorporation.manage" }),
+    supabase.from("commercial_development_profiles").select("baseline_study_id").eq("company_id", companyId),
+    supabase.from("development_cost_budgets").select("source_study_id").eq("company_id", companyId).not("source_study_id", "is", null),
+  ]);
+  const canDelete = manage.data === true && !profiles.error && !budgets.error;
+  const protectedIds = new Set([...(profiles.data ?? []).map(row => row.baseline_study_id), ...(budgets.data ?? []).map(row => row.source_study_id)]);
   const studies = (data ?? []) as Study[];
 
   return <AppShell activeGroup="commercial" activeItem="feasibility"
@@ -45,7 +53,7 @@ export default async function FeasibilityListPage({ searchParams }: { searchPara
     <section className="registry-table-panel feasibility-section">
       <div className="section-heading"><div><span>Pipeline de terrenos</span><h2>Estudos de viabilidade</h2></div><small>{studies.length} estudo(s)</small></div>
       <div className="registry-table-wrap"><table className="registry-table">
-        <thead><tr><th>Estudo</th><th>Local</th><th>Status</th><th>VGV disponível</th><th>Lucro</th><th>Margem</th><th>TIR a.a.</th><th>Atualização</th><th></th></tr></thead>
+        <thead><tr><th>Estudo</th><th>Local</th><th>Status</th><th>VGV disponível</th><th>Lucro</th><th>Margem</th><th>TIR a.a.</th><th>Atualização</th><th>Ações</th></tr></thead>
         <tbody>{studies.map(study => {
           const metrics = study.approved_metrics ?? {};
           const money = (value: unknown) => new Intl.NumberFormat("pt-BR", { style:"currency", currency:"BRL", maximumFractionDigits:0 }).format(Number(value ?? 0));
@@ -59,7 +67,11 @@ export default async function FeasibilityListPage({ searchParams }: { searchPara
             <td>{pct(metrics.margin_pct)}</td>
             <td>{pct(metrics.irr_annual_pct)}</td>
             <td>{dateBR(study.updated_at)}</td>
-            <td><Link prefetch={false} href={`/comercial/incorporacao/viabilidade/${study.id}`}>Abrir estudo</Link></td>
+            <td><div className="feasibility-row-actions"><Link prefetch={false} href={`/comercial/incorporacao/viabilidade/${study.id}`}>Abrir estudo</Link>
+              {study.status === "converted" || study.approved_at || study.approved_by || study.converted_project_id || protectedIds.has(study.id)
+                ? <small title="Estudos aprovados ou vinculados como base não podem ser excluídos.">Base protegida</small>
+                : canDelete && ["draft", "rejected"].includes(study.status) ? <DeleteStudyButton studyId={study.id} name={study.name} /> : null}
+            </div></td>
           </tr>;
         })}</tbody>
       </table></div>

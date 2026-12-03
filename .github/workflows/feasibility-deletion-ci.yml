@@ -1,0 +1,48 @@
+name: Feasibility study deletion
+on:
+  pull_request:
+    paths:
+      - 'app/comercial/incorporacao/viabilidade/**'
+      - 'app/elos-ia/acoes/**'
+      - 'tests/commercial/feasibility-delete-db.test.mjs'
+      - 'supabase/migrations/*feasibility_study_deletion.sql'
+      - '.github/workflows/feasibility-deletion-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*feasibility_study_deletion.sql'
+      - '.github/workflows/feasibility-deletion-ci.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/commercial/*.test.mjs
+      - run: npx tsc --noEmit
+      - run: npx eslint app/comercial/incorporacao/viabilidade app/elos-ia/acoes tests/commercial/feasibility-delete-db.test.mjs
+  migrate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: feasibility-deletion-database-migration
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Install guarded study deletion
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          : "${SUPABASE_DB_URL:?SUPABASE_DB_URL não configurada}"
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261203202704_feasibility_study_deletion.sql
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c "select deleted_at,deleted_by from public.commercial_feasibility_studies limit 0;"
