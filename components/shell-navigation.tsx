@@ -201,6 +201,7 @@ function buildNavigationGroups(groups: ShellNavigationGroup[], pathname: string)
     icon: "⚙",
     active: Boolean(system?.active) && !pathname.startsWith("/cadastros/"),
     items: [
+      compactItem("Construtora / Incorporadora", "/configuracoes/construtora", findItem(system, "/configuracoes/construtora"), pathname),
       compactItem("Usuários", "/configuracoes/acessos", findItem(system, "/configuracoes/acessos"), pathname),
       compactItem("Permissões", "/configuracoes/permissoes", findItem(system, "/configuracoes/permissoes"), pathname),
       compactItem("Importações", "/configuracoes/importacoes", findItem(system, "/configuracoes/importacoes"), pathname),
