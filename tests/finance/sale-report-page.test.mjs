@@ -8,6 +8,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import * as balances from '../../lib/finance/title-balances.mjs';
 import * as report from '../../lib/finance/sale-report.mjs';
+import * as correctionLabels from '../../lib/finance/correction-labels.mjs';
 
 const require=createRequire(import.meta.url);
 const id='sale-fixture',project='project-fixture',company='company-fixture';
@@ -17,15 +18,16 @@ const h=React.createElement;
 const sale={id,project_id:project,client_id:'client',unit_id:'unit',number:'001',contract_number:'C-001',sale_date:'2025-09-10',total_amount:300,commission_pct:5,commission_amount:15,status:'active',notes:'Observação fictícia',clients:{id:'client',name:'Cliente teste',tax_id:'000'},units:{id:'unit',code:'101',status:'sold'},projects:{id:project,name:'Obra teste',code:'TEST'}};
 const parcels=[{id:'p1',category:'entry',description:'Sinal',sequence_number:1,sequence_total:1,due_date:'2025-10-01',amount:100,adjusted_amount:100,status:'paid',paid_amount:100,paid_at:'2025-10-01',correction_amount:0},{id:'p2',category:'monthly',description:'Mensais',sequence_number:1,sequence_total:2,due_date:'2025-11-01',amount:100,adjusted_amount:120,status:'open',paid_amount:30,correction_amount:20,adjustment_index:'CUB-SC'},{id:'p3',category:'monthly',description:'Mensais',sequence_number:2,sequence_total:2,due_date:'2099-12-01',amount:100,adjusted_amount:120,status:'open',paid_amount:null,correction_amount:20,adjustment_index:'CUB-SC'}];
 
-export async function renderPage({modo,origem,canEdit=true,canManage=true,canView=true,activeProject=project,rows=parcels}={}){
+export async function renderPage({modo,origem,canEdit=true,canManage=true,canView=true,activeProject=project,rows=parcels,indexLabels=[],indexError=null}={}){
  const calls=[];const loaded={exports:{}};
  const data={sales:[sale],clients:[sale.clients],units:[sale.units],receivables:rows,correction_indices:[],finance_bank_accounts:[],commercial_sale_units:[],contract_adjustment_versions:[]};
  const supabase={from(table){
   const call={table,filters:{}};calls.push(call);
   const query={select:()=>query,eq:(k,v)=>{call.filters[k]=v;return query;},neq:()=>query,order:()=>query,limit:()=>query,maybeSingle:async()=>({data:data[table]?.[0]??null,error:null}),range:async()=>({data:data[table]??[],error:null}),then:resolve=>Promise.resolve({data:data[table]??[],error:null}).then(resolve)};return query;
- },rpc:async(_name,args)=>({data:args.target_permission==='sales.manage'?canEdit:args.target_permission==='receivables.manage'?canManage:args.target_permission==='receivables.view'?canView:{total_count:3},error:null})};
+ },rpc:async(_name,args)=>_name==='finance_receivable_correction_labels'?({data:indexLabels,error:indexError}):({data:args.target_permission==='sales.manage'?canEdit:args.target_permission==='receivables.manage'?canManage:args.target_permission==='receivables.view'?canView:{total_count:3},error:null})};
  const mock={
   '@/lib/finance/title-balances.mjs':balances,'@/lib/finance/sale-report.mjs':report,
+  '@/lib/finance/correction-labels.mjs':correctionLabels,
   '@/lib/finance/payment-history':{loadCompleteFinanceRows:q=>q.range(0,999)},
   'next/link':{default:({href,children,...props})=>h('a',{...props,href,prefetch:undefined},children)},
   'next/navigation':{notFound:()=>{throw Error('not found');}},
@@ -60,4 +62,13 @@ test('without financial permission the report never displays misleading zero bal
 test('long installment plans retain every row for printing',async()=>{
  const rows=Array.from({length:120},(_,i)=>({...parcels[1],id:`long-${i}`,description:`Parcela-teste-${i+1}`,sequence_number:i+1,sequence_total:120}));
  const {html}=await renderPage({rows});assert.match(html,/120\/120/);assert.equal((html.match(/Parcela-teste-/g)??[]).length,120);
+});
+
+
+test('paid imported installments retain their historical index in the printed mirror',async()=>{
+ const rows=[{...parcels[0],source_system:'eobra_snapshot',adjustment_index:null,amount:2000,adjusted_amount:2005.69,paid_amount:2005.69,correction_amount:5.69}];
+ const {html}=await renderPage({rows,indexLabels:[{receivable_id:'p1',index_label:'CUB-SC'}]});
+ assert.match(html,/CUB-SC/);assert.doesNotMatch(html,/Sem correção/);assert.match(html,/2\.005,69/);assert.match(html,/Quitada/);
+ const failed=await renderPage({rows,indexError:{message:'unavailable'}});
+ assert.match(failed.html,/Índice não informado/);assert.match(failed.html,/Não foi possível conferir os índices históricos/);assert.match(failed.html,/<button disabled=""/);
 });

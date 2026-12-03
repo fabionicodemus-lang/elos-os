@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { titleFinancialValues } from "@/lib/finance/title-balances.mjs";
 import { buildSaleReport } from "@/lib/finance/sale-report.mjs";
+import { loadReceivableCorrectionLabels, receivableCorrectionLabel } from "@/lib/finance/correction-labels.mjs";
 import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -79,6 +80,7 @@ type Sale = {
 
 type Receivable = {
   id: string;
+  source_system: string | null;
   category: string;
   description: string;
   sequence_number: number;
@@ -216,7 +218,7 @@ export default async function SaleDetailPage({
     canViewPlan ? loadCompleteFinanceRows(supabase
       .from("receivables")
       .select(
-        "id, category, description, sequence_number, sequence_total, due_date, amount, adjusted_amount, correction_amount, adjustment_index, correction_base_month, correction_base_value, correction_reference_month, correction_reference_value, correction_locked, adjustment_policy_id, adjustment_calculation, interest_rate_monthly, status, paid_at, paid_amount, paid_account_name",
+        "id, source_system, category, description, sequence_number, sequence_total, due_date, amount, adjusted_amount, correction_amount, adjustment_index, correction_base_month, correction_base_value, correction_reference_month, correction_reference_value, correction_locked, adjustment_policy_id, adjustment_calculation, interest_rate_monthly, status, paid_at, paid_amount, paid_account_name",
       )
       .eq("company_id", companyId)
       .eq("project_id", sale.project_id)
@@ -252,6 +254,10 @@ export default async function SaleDetailPage({
   const clients = (clientsResult.data ?? []) as Client[];
   const units = (unitsResult.data ?? []) as Unit[];
   const receivables = (receivablesResult.data ?? []) as Receivable[];
+  const correctionLabels = await loadReceivableCorrectionLabels({
+    supabase, companyId, projectId: sale.project_id,
+    titleIds: receivables.filter(row => row.source_system === "eobra_snapshot" && !row.adjustment_index?.trim()).map(row => row.id),
+  });
   const correctionIndices = (correctionIndicesResult.data ?? []) as CorrectionIndex[];
   const paymentAccounts = (paymentAccountsResult.data ?? []) as Array<{ id: string; label: string }>;
   const saleUnits = (saleUnitsResult.data ?? []) as unknown as SaleUnit[];
@@ -284,7 +290,7 @@ export default async function SaleDetailPage({
     const indexName = (id:string|null) => correctionIndices.find(index=>index.id===id)?.code || (id ? "Índice cadastrado" : "Sem índice");
     return <AppShell activeGroup={fromReceivables?"finance":"commercial"} activeItem={fromReceivables?"receivables":"sales"} eyebrow="Comercial · Espelho de venda" title={`Venda ${sale.number}`} description={`${company.name} · ${project?.name ?? "Empreendimento"}`} actions={<>
       <Link prefetch={false} className="elos-button" href={backHref}>{backLabel}</Link>
-      <SalePrintButton disabled={!report || Boolean(saleUnitsResult.error)} />
+      <SalePrintButton disabled={!report || Boolean(saleUnitsResult.error) || correctionLabels.unavailable} />
       {(canEditSale||canManagePlan) ? projectId===sale.project_id
         ? <Link prefetch={false} className="elos-button primary" href={editHref}>Editar venda</Link>
         : <a className="elos-button primary" href={editWorkspaceHref}>Editar venda</a> : null}
@@ -292,6 +298,7 @@ export default async function SaleDetailPage({
       {messages.error?<div className="auth-message error workspace-message">{messages.error}</div>:null}
       {messages.success?<div className="auth-message success workspace-message">{messages.success}</div>:null}
       {requestedEdit ? <div className="auth-message error workspace-message">{canEditSale||canManagePlan ? "Selecione o empreendimento desta venda no cabeçalho antes de editar." : "Seu perfil possui acesso somente para consulta."}</div>:null}
+      {correctionLabels.unavailable ? <p className="auth-message error">Não foi possível conferir os índices históricos das parcelas. A impressão ficará disponível após essa conferência.</p> : null}
       <div className="sale-report-page">
         <ReportBranding supabase={supabase} companyId={companyId} companyName={company.name} projectId={sale.project_id} projectName={project?.name} printOnly={false}/>
         <section className="registry-table-panel sale-report-identification">
@@ -320,7 +327,7 @@ export default async function SaleDetailPage({
           {totals.cancelledCount>0?<p className="sale-report-note">{totals.cancelledCount} parcela(s) cancelada(s) mantida(s) no histórico, sem saldo exigível.{totals.cancelledReceived!==0?` O recebido inclui ${money(totals.cancelledReceived)} de títulos cancelados.`:""}</p>:null}
           <section className="registry-table-panel sale-report-compact"><div className="section-heading"><div><span>Condição negociada</span><h2>Composição do pagamento</h2></div><p>{totals.count} parcela(s) não cancelada(s)</p></div><div className="registry-table-wrap"><table className="registry-table sale-report-grid"><thead><tr><th>Tipo</th><th>Qtd.</th><th>Valor original</th><th>Atualizado</th><th>Recebido</th><th>A receber</th><th>Vencido</th></tr></thead><tbody>{report.groups.map(group=><tr key={group.category}><td>{categoryLabels[group.category]??group.category}</td><td>{group.count}</td><td>{money(group.base)}</td><td>{money(group.updated)}</td><td>{money(group.received)}</td><td>{money(group.remaining)}</td><td>{money(group.overdue)}</td></tr>)}{!report.groups.length?<tr><td colSpan={7}>Nenhuma condição de pagamento cadastrada.</td></tr>:null}</tbody></table></div><p className="sale-report-note"><strong>Reajuste:</strong> {policyResult.error?"Não foi possível consultar a regra do contrato":correctionRule}{contractPolicy?.mode==="phased"?` · base ${monthBR(contractPolicy.base_month)} · chaves ${monthBR(contractPolicy.keys_month)||"não informadas"} · até as chaves: ${indexName(contractPolicy.pre_index_id)} · após: ${indexName(contractPolicy.post_index_id)}`:""}. As regras e valores efetivos de cada parcela estão abaixo.</p></section>
           <section className="registry-table-panel sale-report-installments"><div className="section-heading"><div><span>Extrato financeiro</span><h2>Parcelas da venda</h2></div><p>{receivables.length} parcela(s), incluindo histórico cancelado</p></div><div className="registry-table-wrap"><table className="registry-table sale-report-grid sale-report-parcels"><thead><tr><th>Tipo / parcela</th><th>Vencimento</th><th>Original</th><th>Atualizado</th><th>Recebido</th><th>A receber</th><th>Correção</th><th>Última baixa</th><th>Situação</th></tr></thead><tbody>{report.rows.map(({row,values,status,overdue})=><tr key={row.id}>
-            <td><strong>{categoryLabels[row.category]??row.category} {row.sequence_number}/{row.sequence_total}</strong><small>{row.description}</small></td><td>{dateBR(row.due_date)}</td><td>{money(values.original)}</td><td>{money(values.updated)}</td><td>{money(values.paid)}</td><td><strong>{money(values.remaining)}</strong></td><td>{row.adjustment_index||"Sem correção"}<small>{money(row.correction_amount)}{row.correction_base_month?` · base ${monthBR(row.correction_base_month)}`:""}{row.correction_reference_month?` · ref. ${monthBR(row.correction_reference_month)}`:""}{row.correction_locked?" · histórico":""}{row.interest_rate_monthly?` · ${decimal(row.interest_rate_monthly,4)}% a.m.`:""}</small>{row.adjustment_calculation?.ready===false?<small>Reajuste pendente</small>:null}</td><td>{dateBR(row.paid_at)}{row.paid_account_name?<small>{row.paid_account_name}</small>:null}</td><td><span className={`status-badge ${overdue?"overdue":row.status}`}>{status}</span></td>
+            <td><strong>{categoryLabels[row.category]??row.category} {row.sequence_number}/{row.sequence_total}</strong><small>{row.description}</small></td><td>{dateBR(row.due_date)}</td><td>{money(values.original)}</td><td>{money(values.updated)}</td><td>{money(values.paid)}</td><td><strong>{money(values.remaining)}</strong></td><td>{receivableCorrectionLabel(row, correctionLabels.labels)}<small>{money(row.correction_amount)}{row.correction_base_month?` · base ${monthBR(row.correction_base_month)}`:""}{row.correction_reference_month?` · ref. ${monthBR(row.correction_reference_month)}`:""}{row.correction_locked?" · histórico":""}{row.interest_rate_monthly?` · ${decimal(row.interest_rate_monthly,4)}% a.m.`:""}</small>{row.adjustment_calculation?.ready===false?<small>Reajuste pendente</small>:null}</td><td>{dateBR(row.paid_at)}{row.paid_account_name?<small>{row.paid_account_name}</small>:null}</td><td><span className={`status-badge ${overdue?"overdue":row.status}`}>{status}</span></td>
           </tr>)}{!report.rows.length?<tr><td colSpan={9}>Nenhuma parcela cadastrada para esta venda.</td></tr>:null}</tbody><tfoot><tr><th colSpan={2}>Total (saldo atual)</th><th>{money(totals.base)}</th><th>{money(totals.updated)}</th><th>{money(totals.received)}</th><th>{money(totals.remaining)}</th><th colSpan={3}>Vencido: {money(totals.overdue)}</th></tr></tfoot></table></div><p className="sale-report-note">Valores originais e atualizados excluem títulos cancelados nos totais; recebimentos refletem as baixas líquidas registradas, inclusive históricos. O saldo a receber nunca inclui parcelas canceladas ou quitadas.</p></section>
         </>:<p className="auth-message warning">Seu perfil não possui acesso às informações financeiras desta venda. Nenhum valor de recebimento ou saldo foi exibido.</p>}
         <p className="sale-report-footer">Elos OS · Espelho de venda · {company.name} · {project?.name ?? ""} · Emitido em {dateBR(today)}</p>
@@ -535,7 +542,7 @@ export default async function SaleDetailPage({
                       {values.paid > 0 ? <small>Recebido: {money(values.paid)}</small> : null}
                     </td>
                     <td>
-                      <span>{receivable.adjustment_index || "Sem correção"}</span>
+                      <span>{receivableCorrectionLabel(receivable, correctionLabels.labels)}</span>
                       <small>{correctionDetails}</small>
                       {receivable.adjustment_calculation?.ready === false ? <strong className="auth-message error">Reajuste pendente · emissão bloqueada</strong> : null}
                       {receivable.adjustment_policy_id && receivable.adjustment_policy_id !== sale.adjustment_policy_id ? <small>Condições anteriores preservadas nesta parcela</small> : null}

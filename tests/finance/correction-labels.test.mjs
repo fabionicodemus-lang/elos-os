@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { loadReceivableCorrectionLabels, receivableCorrectionLabel } from '../../lib/finance/correction-labels.mjs';
+
+const company='11111111-1111-4111-8111-111111111111',project='22222222-2222-4222-8222-222222222222';
+const other='33333333-3333-4333-8333-333333333333',sale='44444444-4444-4444-8444-444444444444';
+const paid='55555555-5555-4555-8555-555555555555',open='66666666-6666-4666-8666-666666666666';
+const run='77777777-7777-4777-8777-777777777777',record='88888888-8888-4888-8888-888888888888';
+const index='99999999-9999-4999-8999-999999999999',binding='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+test('historical label RPC preserves paid amounts and enforces financial/company/project boundaries',async t=>{
+ const db=new PGlite();t.after(()=>db.close());
+ await db.exec(`
+ create role anon;create role authenticated;create schema auth;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
+ create function public.is_company_member(c uuid) returns boolean language sql stable as $$select c=nullif(current_setting('test.company',true),'')::uuid$$;
+ create function public.has_company_permission(c uuid,p text) returns boolean language sql stable as $$select public.is_company_member(c) and p=current_setting('test.permission',true)$$;
+ create table public.projects(id uuid,company_id uuid);
+ create table public.receivables(id uuid,company_id uuid,project_id uuid,sale_id uuid,source_system text,source_id text,adjustment_index text,correction_index_id uuid,correction_amount numeric,amount numeric,adjusted_amount numeric,paid_amount numeric,status text);
+ create table public.correction_indices(id uuid,company_id uuid,code text);
+ create table public.eobra_migration_ledger(company_id uuid,project_id uuid,entity text,disposition text,targets jsonb,record_id uuid,record_hash text,run_id uuid);
+ create table public.eobra_migration_records(id uuid,company_id uuid,project_id uuid,entity text,record_hash text,normalized_data jsonb,run_id uuid,source_id text);
+ create table public.eobra_migration_runs(id uuid,company_id uuid,status text,source_host text);
+ create table public.receivable_correction_policies(receivable_id uuid,company_id uuid,project_id uuid,correction_index_id uuid,source_link_id uuid,source_run_id uuid,source_rule_id text);
+ create table public.correction_index_source_links(id uuid,company_id uuid,source_host text,correction_index_id uuid);
+ insert into public.projects values('${project}','${company}'),('${other}','${company}');
+ insert into public.receivables values('${paid}','${company}','${project}','${sale}','eobra_snapshot','fixture.eobra.com.br|receivable|paid',null,null,5.69,2000,2005.69,2005.69,'paid');
+ insert into public.receivables values('${open}','${company}','${project}','${sale}','eobra_snapshot','fixture.eobra.com.br|receivable|open','CUB-SC','${index}',100,2000,2100,0,'open');
+ insert into public.correction_indices values('${index}','${company}','CUB-SC');
+ insert into public.eobra_migration_runs values('${run}','${company}','imported','fixture.eobra.com.br');
+ insert into public.eobra_migration_records values('${record}','${company}','${project}','receivable','verified-hash','{"source_correction_label":"CUB","source_correction_rule_id":"rule-1"}','${run}','paid');
+ insert into public.eobra_migration_ledger values('${company}','${project}','receivable','canonical','{"receivables":"${paid}"}','${record}','verified-hash','${run}');
+ insert into public.receivable_correction_policies values('${open}','${company}','${project}','${index}','${binding}','${run}','rule-1');
+ insert into public.correction_index_source_links values('${binding}','${company}','fixture.eobra.com.br','${index}');
+ `);
+ await db.exec(readFileSync(new URL('../../supabase/migrations/20261203180000_receivable_historical_correction_labels.sql',import.meta.url),'utf8'));
+ await db.query("select set_config('test.uid',$1,false),set_config('test.company',$1,false),set_config('test.permission','receivables.view',false)",[company]);
+ const call=(c=company,p=project,ids=[paid])=>db.query('select * from public.finance_receivable_correction_labels($1,$2,$3)',[c,p,ids]);
+ const before=(await db.query('select * from public.receivables order by id')).rows;
+ await db.exec('set role authenticated');
+ assert.deepEqual((await call()).rows,[{receivable_id:paid,index_label:'CUB-SC'}]);
+ assert.deepEqual((await call(company,project,[record])).rows,[]);
+ assert.deepEqual((await call(company,other)).rows,[]);
+ await assert.rejects(call(other),/Sem permissão/);
+ await assert.rejects(call(company,run),/Obra não pertence/);
+ await assert.rejects(call(company,project,null),/até 1.000/);
+ await assert.rejects(call(company,project,Array(1001).fill(paid)),/até 1.000/);
+ await db.query("select set_config('test.permission','sales.view',false)");
+ await assert.rejects(call(),/Sem permissão/);
+ await db.query("select set_config('test.permission','receivables.view',false),set_config('test.uid','',false)");
+ await assert.rejects(call(),/Sem permissão/);
+ await db.exec('reset role');
+ assert.deepEqual((await db.query('select * from public.receivables order by id')).rows,before);
+ await db.query("select set_config('test.uid',$1,false)",[company]);
+ await db.exec("update public.receivable_correction_policies set source_rule_id='different-rule'");
+ assert.equal((await call()).rows[0].index_label,'CUB');
+ await db.exec("update public.receivable_correction_policies set source_rule_id='rule-1';update public.correction_index_source_links set source_host='other.eobra.com.br'");
+ assert.equal((await call()).rows[0].index_label,'CUB');
+ await db.exec(`update public.correction_index_source_links set source_host='fixture.eobra.com.br';update public.receivable_correction_policies set source_run_id='${other}'`);
+ assert.equal((await call()).rows[0].index_label,'CUB');
+ await db.exec(`update public.receivable_correction_policies set source_run_id='${run}';update public.receivables set sale_id='${other}' where id='${open}'`);
+ assert.equal((await call()).rows[0].index_label,'CUB');
+ await db.exec(`update public.receivables set sale_id='${sale}' where id='${open}';
+ insert into public.correction_indices values('${other}','${company}','IPCA');
+ insert into public.correction_index_source_links values('${other}','${company}','fixture.eobra.com.br','${other}');
+ insert into public.receivable_correction_policies values('${open}','${company}','${project}','${other}','${other}','${run}','rule-1')`);
+ assert.equal((await call()).rows[0].index_label,'CUB');
+ await db.exec("update public.eobra_migration_records set normalized_data='{}'");
+ assert.equal((await call()).rows[0].index_label,'Índice não informado');
+ await db.exec("update public.eobra_migration_records set normalized_data='{\"source_correction_label\":\"Sem correção\",\"source_correction_rule_id\":\"rule-1\"}'");
+ assert.equal((await call()).rows[0].index_label,'Sem correção');
+ await db.exec("update public.eobra_migration_ledger set record_hash='wrong-hash'");
+ assert.equal((await call()).rows[0].index_label,'Índice não informado');
+ await db.exec('set role anon');
+ await assert.rejects(call(),/permission denied/);
+});
+
+test('display does not confuse zero correction or missing imported metadata with no index',()=>{
+ const labels=new Map([['paid','CUB-SC'],['none','Sem correção']]);
+ assert.equal(receivableCorrectionLabel({id:'paid',source_system:'eobra_snapshot',correction_amount:0},labels),'CUB-SC');
+ assert.equal(receivableCorrectionLabel({id:'paid',adjustment_index:'IPCA'},labels),'IPCA');
+ assert.equal(receivableCorrectionLabel({id:'missing',source_system:'eobra_snapshot',correction_amount:0},labels),'Índice não informado');
+ assert.equal(receivableCorrectionLabel({id:'none',source_system:'eobra_snapshot'},labels),'Sem correção');
+ assert.equal(receivableCorrectionLabel({id:'legacy',correction_amount:4.2},labels),'Índice não informado');
+});
+
+test('loader batches requested titles and never accepts unrelated results',async()=>{
+ const calls=[];const supabase={rpc:async(name,args)=>{calls.push({name,args});return {data:[...args.p_title_ids.map(id=>({receivable_id:id,index_label:'CUB-SC'})),{receivable_id:'unrequested',index_label:'IPCA'}],error:null};}};
+ const result=await loadReceivableCorrectionLabels({supabase,companyId:company,projectId:project,titleIds:Array.from({length:1001},(_,i)=>String(i))});
+ assert.equal(result.labels.size,1001);assert.equal(result.unavailable,false);assert.equal(calls.length,2);
+ assert.ok(calls.every(c=>c.args.p_company_id===company&&c.args.p_project_id===project));
+ const failed=await loadReceivableCorrectionLabels({supabase:{rpc:async()=>({data:null,error:{message:'unavailable'}})},companyId:company,projectId:project,titleIds:['1']});
+ assert.equal(failed.unavailable,true);assert.equal(failed.labels.size,0);
+});
