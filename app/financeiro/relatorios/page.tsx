@@ -2,6 +2,7 @@ import { titleFinancialTimeline, titleFinancialValues } from "@/lib/finance/titl
 import { loadCompleteFinanceRows, loadTitlePaymentHistory } from "@/lib/finance/payment-history";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
+import { DashboardPrintButton } from "@/app/dashboard/dashboard-print-button";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { dateRangePresetLabels, resolveDateRange } from "@/lib/date-range";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -341,11 +342,13 @@ export default async function FinancialReportsPage({
     <AppShell
       activeGroup="finance"
       activeItem="reports"
+      reportProjectId={projectId}
       eyebrow="Financeiro · Inteligência"
       title="Relatórios Financeiros"
       description={`${company.name} · ${context} · ${periodDescription}.`}
       actions={
         <>
+          <DashboardPrintButton className="elos-button" label="Imprimir relatório / PDF" />
           <Link prefetch={false} className="elos-button" href="/financeiro/fluxo-de-caixa">Fluxo de Caixa</Link>
           <Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link>
         </>

@@ -30,6 +30,7 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
   'next/link':{default:({href,children,...props})=>h('a',{...props,href,prefetch:undefined},children)},
   'next/navigation':{notFound:()=>{throw Error('not found');}},
   '@/components/app-shell':{AppShell:({actions,children})=>h('div',{className:'elos-app-shell'},h('aside',{className:'elos-sidebar'},'Navegação'),h('main',{className:'elos-main'},h('div',{className:'elos-module-content'},h('header',{className:'elos-page-top'},actions),children)))},
+  '@/components/report-branding':{ReportBranding:({projectId})=>h('div',{'data-branding-project':projectId})},
   '@/lib/workspace':{requireCompanyPermission:async permission=>{assert.equal(permission,'sales.view');return {supabase,company:{name:'Construtora teste'},companyId:company,roleKey:'financial',projectId:activeProject};}},
   '@/components/contract-adjustment-form':{ContractAdjustmentForm:()=>h('form',null,'Regra contratual')},
   '@/components/eobra-sale-details':{EobraSaleDetails:()=>null},
@@ -44,7 +45,7 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
 test('default sale page is a printable read-only mirror and keeps receivable scope',async()=>{
  const {html,calls}=await renderPage({origem:'receber'});
  assert.match(html,/Espelho da venda 001/);assert.match(html,/Imprimir relatório \/ PDF/);assert.match(html,/Editar venda/);assert.match(html,/Voltar a Contas a Receber/);
- assert.match(html,/Total recebido/);assert.match(html,/Parcial · vencida/);assert.match(html,/CUB-SC/);assert.doesNotMatch(html,/<form/);
+ assert.match(html,/Total recebido/);assert.match(html,/Parcial · vencida/);assert.match(html,/CUB-SC/);assert.doesNotMatch(html,/<form/);assert.match(html,/data-branding-project="project-fixture"/);
  assert.deepEqual(calls.find(c=>c.table==='receivables').filters,{company_id:company,project_id:project,sale_id:id});
  assert.ok(!calls.some(c=>c.table==='clients'||c.table==='finance_bank_accounts'));
 });

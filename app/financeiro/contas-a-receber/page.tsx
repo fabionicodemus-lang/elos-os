@@ -175,6 +175,7 @@ export default async function AccountsReceivablePage({
     <AppShell
       activeGroup="finance"
       activeItem="receivables"
+      reportProjectId={projectId}
       eyebrow="Financeiro · Contas a Receber"
       title="Contas a Receber"
       description={`${company.name}${project ? ` · ${project.code ? `${project.code} · ` : ""}${project.name}` : " · todas as obras"}`}

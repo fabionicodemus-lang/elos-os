@@ -63,7 +63,7 @@ export default async function PurchaseOrdersPage({searchParams}:{searchParams:Pr
   const delayed=orders.filter(o=>!["received","closed","cancelled"].includes(o.status)&&o.expected_delivery_date&&o.expected_delivery_date<new Date().toISOString().slice(0,10)).length;
   const context=project?`${project.code?`${project.code} · `:""}${project.name}`:"Selecione uma obra";
 
-  return <AppShell activeGroup="procurement" activeItem="purchase-orders" eyebrow="Suprimentos · Compras" title="Pedidos de Compras" description={`${company.name} · ${context} · compromissos por fornecedor, entrega, documentos e saldo a receber.`}>
+  return <AppShell activeGroup="procurement" activeItem="purchase-orders" reportProjectId={selected?.project_id??projectId} eyebrow="Suprimentos · Compras" title="Pedidos de Compras" description={`${company.name} · ${context} · compromissos por fornecedor, entrega, documentos e saldo a receber.`}>
     {params.success?<div className="auth-message success workspace-message">{params.success}</div>:null}
     {params.error?<div className="auth-message error workspace-message">{params.error}</div>:null}
     {structureError?<div className="auth-message error workspace-message">A estrutura de pedidos ainda não está instalada. Execute a migration <strong>20260729_0042_procurement_purchase_orders.sql</strong>.</div>:null}

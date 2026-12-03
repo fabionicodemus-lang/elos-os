@@ -194,6 +194,7 @@ export default async function CashFlowPage({
     <AppShell
       activeGroup="finance"
       activeItem="cashflow"
+      reportProjectId={projectId}
       eyebrow="Financeiro · Gestão"
       title="Fluxo de Caixa"
       description={`${company.name} · ${context} · previsto, realizado e projeção completa de ${periodDescription}.`}

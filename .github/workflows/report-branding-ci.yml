@@ -1,0 +1,51 @@
+name: Report branding and company profile
+on:
+  pull_request:
+    paths:
+      - 'app/configuracoes/construtora/**'
+      - 'app/empreendimentos/**'
+      - 'components/report-branding.tsx'
+      - 'components/branding-logo-field.tsx'
+      - 'lib/branding/**'
+      - 'tests/branding/**'
+      - 'supabase/migrations/*report_branding_profiles.sql'
+      - '.github/workflows/report-branding-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*report_branding_profiles.sql'
+      - '.github/workflows/report-branding-ci.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test lib/branding/*.test.mjs tests/branding/*.test.mjs tests/finance/sale-report-page.test.mjs
+      - run: npx tsc --noEmit
+      - run: npx eslint lib/branding tests/branding app/configuracoes/construtora 'app/empreendimentos/[projectId]/identidade' components/report-branding.tsx components/branding-logo-field.tsx
+  migrate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: report-branding-database-migration
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply additive branding metadata to configured Elos database
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          : "${SUPABASE_DB_URL:?SUPABASE_DB_URL não configurada}"
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261203004417_report_branding_profiles.sql
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c "select report_logo_png from public.companies limit 0; select report_logo_png from public.projects limit 0;"

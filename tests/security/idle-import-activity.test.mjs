@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { promoteSnapshotBatch } from '../../lib/eobra-import/snapshot-batch.mjs';
+import * as snapshotBatch from '../../lib/eobra-import/snapshot-batch.mjs';
 
 function fixture({ status = 'active', rpcError = null, company = 'company-a', operation = 'promote' } = {}) {
   const calls = [];
@@ -25,7 +25,7 @@ function fixture({ status = 'active', rpcError = null, company = 'company-a', op
     '@/lib/eobra-import/snapshot-request.mjs': { readSnapshotControl: async () => ({ company_id: company, run_id: 'run', operation, preview_hash: 'a'.repeat(64), confirm_review: true }) },
     '@/lib/eobra-import/resolution.mjs': { isUuid: () => true },
     '@/lib/eobra-import/snapshot-server': { loadEobraSnapshotPart: () => { throw new Error('unexpected'); } },
-    '@/lib/eobra-import/snapshot-batch.mjs': { promoteSnapshotBatch },
+    '@/lib/eobra-import/snapshot-batch.mjs': snapshotBatch,
   };
   const source = readFileSync(new URL('../../app/api/imports/eobra/snapshot/process/route.ts', import.meta.url), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;

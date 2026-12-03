@@ -64,7 +64,7 @@ export default async function EngineeringSchedulePage({ searchParams }: {
     : `${context} · crie uma linha de base para iniciar o planejamento`;
 
   return (
-    <AppShell activeGroup="engineering" activeItem="schedule" eyebrow="Pré-Obra · Planejamento da obra" title="Cronograma"
+    <AppShell activeGroup="engineering" activeItem="schedule" reportProjectId={projectId} eyebrow="Pré-Obra · Planejamento da obra" title="Cronograma"
       description={meta}
       actions={canManage && selectedBaseline && selectedBaseline.status !== "approved" ? <form action={updateScheduleBaselineStatus}><input type="hidden" name="baseline_id" value={selectedBaseline.id} /><input type="hidden" name="status" value="approved" /><ConfirmSubmitButton label="Aprovar linha de base" confirmLabel="Confirmar aprovação" title="Clique novamente para aprovar a linha de base." /></form> : undefined}>
       {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}

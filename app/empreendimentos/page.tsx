@@ -179,6 +179,7 @@ export default async function ProjectsRegistryPage({
                     <td>
                       <div className="project-table-actions">
                         {canManage ? <ProjectEditDialog project={project} legalEntities={legalEntities} /> : null}
+                        <Link prefetch={false} className="project-table-action" href={`/empreendimentos/${project.id}/identidade`}>Logo</Link>
                         <Link prefetch={false} className="project-table-action" href={`/empreendimentos/${project.id}/reajustes`}>Reajustes</Link>
                         {canManage ? <ProjectDeleteDialog project={project} /> : null}
                         <form action={selectProjectFromRegistry}>
