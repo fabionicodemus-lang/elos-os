@@ -18,6 +18,12 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["exceljs"],
+  outputFileTracingIncludes: {
+    "/api/elos-ia/chat": [
+      "./node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff",
+      "./node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-600-normal.woff",
+    ],
+  },
   experimental: {
     serverActions: {
       bodySizeLimit: "11mb",

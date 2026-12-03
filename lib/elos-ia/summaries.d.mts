@@ -1,5 +1,6 @@
 import type { FinancialPaymentEvent } from "../finance/title-balances.mjs";
 export type PayableSummaryRow = {
+  supplierId?:string; projectId?:string; projectName?:string|null;
   id: string;
   status: string;
   dueDate: string | null;
@@ -14,6 +15,7 @@ export type PayableSummaryRow = {
 };
 
 export type ReceivableSummaryRow = {
+  clientId?:string; projectId?:string; projectName?:string|null;
   id: string;
   status: string;
   dueDate: string | null;

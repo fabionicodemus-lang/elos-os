@@ -19,11 +19,15 @@
     "test:eobra": "node --test tests/imports/eobra-*.test.mjs"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "5.2.8",
+    "@fontsource/space-grotesk": "5.2.10",
+    "@pdf-lib/fontkit": "1.1.1",
     "@supabase/ssr": "0.12.3",
     "@supabase/supabase-js": "2.110.8",
     "exceljs": "4.4.0",
     "libphonenumber-js": "^1.13.10",
     "next": "16.4.6",
+    "pdf-lib": "1.17.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "saxes": "5.0.1",

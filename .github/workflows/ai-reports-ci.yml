@@ -1,0 +1,29 @@
+name: AI financial PDF reports
+on:
+  pull_request:
+    paths:
+      - 'lib/reports/**'
+      - 'lib/elos-ia/**'
+      - 'lib/finance/**'
+      - 'app/api/elos-ia/**'
+      - 'app/elos-ia/**'
+      - 'tests/reports/**'
+      - 'package*.json'
+      - 'next.config.ts'
+      - '.github/workflows/ai-reports-ci.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/reports/*.test.mjs lib/elos-ia/agent-loop.test.mjs lib/elos-ia/summaries.test.mjs lib/elos-ia/visuals.test.mjs lib/finance/*.test.mjs
+      - run: npx tsc --noEmit
+      - run: npx eslint lib/reports lib/elos-ia/report-tool.ts app/api/elos-ia/reports app/elos-ia/elos-ia-report-card.tsx tests/reports
