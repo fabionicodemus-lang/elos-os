@@ -5,6 +5,7 @@ import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { ReportBranding } from "@/components/report-branding";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { ContractAdjustmentForm } from "@/components/contract-adjustment-form";
 import { EobraSaleDetails } from "@/components/eobra-sale-details";
@@ -292,6 +293,7 @@ export default async function SaleDetailPage({
       {messages.success?<div className="auth-message success workspace-message">{messages.success}</div>:null}
       {requestedEdit ? <div className="auth-message error workspace-message">{canEditSale||canManagePlan ? "Selecione o empreendimento desta venda no cabeçalho antes de editar." : "Seu perfil possui acesso somente para consulta."}</div>:null}
       <div className="sale-report-page">
+        <ReportBranding supabase={supabase} companyId={companyId} companyName={company.name} projectId={sale.project_id} projectName={project?.name} printOnly={false}/>
         <section className="registry-table-panel sale-report-identification">
           <div className="section-heading"><div><span>{company.name} · {project?.name ?? "Empreendimento"}</span><h2>Espelho da venda {sale.number}</h2></div><p>Posição em {dateBR(today)} · <span className={`status-badge ${sale.status}`}>{sale.status==="active"?"Ativa":"Cancelada"}</span></p></div>
           <dl className="sale-report-fields">

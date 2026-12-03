@@ -6,6 +6,7 @@ import { GlobalSearch } from "@/components/global-search";
 import { ProjectSwitcher } from "@/components/project-switcher";
 import { ShellNavigation, type ShellNavigationGroup } from "@/components/shell-navigation";
 import { resolveActiveWorkspace } from "@/lib/workspace";
+import { ReportBranding } from "@/components/report-branding";
 
 type Project = { id: string; name: string; code: string | null };
 type ContextLink = { label: string; href?: string };
@@ -16,9 +17,11 @@ function initials(value: string) {
   return parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
 }
 
-export async function AppShell({ activeGroup, activeItem, eyebrow, title, description, actions, children }: {
+export async function AppShell({ activeGroup, activeItem, eyebrow, title, description, actions, children, reportProjectId }: {
   activeGroup: "home" | "ai" | "system" | "projects" | "engineering" | "execution" | "procurement" | "hr" | "finance" | "commercial" | "postwork";
   activeItem?: string; eyebrow: string; title: string; description?: string; actions?: ReactNode; children: ReactNode;
+  /** undefined: no report header; null: consolidated company; UUID: report for this work. */
+  reportProjectId?:string|null;
 }) {
   const { supabase, userId, email, company, companyId, projectId, role } = await resolveActiveWorkspace();
   const privileged = role.key === "owner" || role.key === "admin";
@@ -138,6 +141,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
 
   const groups: ShellNavigationGroup[] = [
     { key: "system", label: "Sistema", icon: "⚙", active: activeGroup === "system", items: [
+      { label: "Construtora / Incorporadora", href: "/configuracoes/construtora", active: activeItem === "company-profile" },
       { label: "Usuários", href: can("admin.users.view") ? "/configuracoes/acessos" : undefined, active: activeItem === "users", disabled: !can("admin.users.view") },
       { label: "Permissões", href: permissionsHref, active: activeItem === "permissions", disabled: !permissionsHref },
       { label: "Cadastros gerais", sectionLabel: "Cadastros gerais" },
@@ -247,7 +251,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
         <div className="elos-user"><span className="elos-avatar">{initials(fullName)}</span><span className="elos-user-text"><strong>{fullName}</strong><span>{role.name}</span></span></div>
         <form action={logout}><button className="elos-logout-button" type="submit" title="Sair" aria-label="Sair">↪</button></form>
       </header>
-      <div className="elos-module-content"><div className="elos-page-top"><div><div className="elos-eyebrow">{eyebrow}</div><h1>{title}<span className="elos-module-version">{APP_VERSION_LABEL}</span></h1>{description ? <p>{description}</p> : null}</div>{actions || visibleContextualLinks.length ? <div className="elos-page-actions">{actions}{visibleContextualLinks.map((item) => <a className="elos-button" href={item.href} key={item.href}>{item.label}</a>)}</div> : null}</div>{children}</div>
+      <div className="elos-module-content">{reportProjectId!==undefined?<ReportBranding supabase={supabase} companyId={companyId} companyName={company.name} projectId={reportProjectId}/>:null}<div className="elos-page-top"><div><div className="elos-eyebrow">{eyebrow}</div><h1>{title}<span className="elos-module-version">{APP_VERSION_LABEL}</span></h1>{description ? <p>{description}</p> : null}</div>{actions || visibleContextualLinks.length ? <div className="elos-page-actions">{actions}{visibleContextualLinks.map((item) => <a className="elos-button" href={item.href} key={item.href}>{item.label}</a>)}</div> : null}</div>{children}</div>
     </main>
   </div>;
 }

@@ -629,6 +629,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
 
   return <AppShell
     activeGroup="home"
+    reportProjectId={projectId}
     eyebrow="Início"
     title="Dashboard Geral"
     description="Visão consolidada de todos os módulos, empreendimentos e atividades do Elos OS."

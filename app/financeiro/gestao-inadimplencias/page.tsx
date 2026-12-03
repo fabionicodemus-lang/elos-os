@@ -168,6 +168,7 @@ export default async function DelinquencyManagementPage({
     <AppShell
       activeGroup="finance"
       activeItem="delinquency"
+      reportProjectId={selectedProjectId}
       eyebrow="Financeiro · Carteira de recebíveis"
       title="Gestão de Inadimplências"
       description={`${company.name} · ${selectedProject ? [selectedProject.code, selectedProject.name].filter(Boolean).join(" · ") : "todos os empreendimentos"}`}
