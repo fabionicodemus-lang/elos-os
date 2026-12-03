@@ -575,3 +575,14 @@
 .elos-ia.compact .elos-ia-answer-lead > .elos-ia-markdown { font-size: 21px; }
 .elos-ia.compact .elos-ia-visual-metrics { gap: 12px; }
 .elos-ia.compact .elos-ia-cost-legend dd { font-size: 11px; }
+
+.elos-ia-report { display:flex; align-items:flex-start; gap:14px; padding:18px; margin:18px 0 6px; border:1px solid var(--elos-border,#e5eae8); border-left:4px solid #008780; border-radius:14px; background:#fff; }
+.elos-ia-report-icon { padding:14px 10px; border-radius:10px; background:#e2f1ef; color:#00615c; font-size:12px; font-weight:700; }
+.elos-ia-report-info { display:flex; flex:1; min-width:0; flex-direction:column; gap:5px; overflow-wrap:anywhere; }
+.elos-ia-report-info strong { color:#16211f; font-size:15px; }
+.elos-ia-report-info span,.elos-ia-report-info small { font-size:12px; color:#5f7d79; }
+.elos-ia-report-actions { display:flex; flex-wrap:wrap; gap:8px; align-self:center; }
+.elos-ia-report-actions a { text-decoration:none; justify-content:center; }
+@media(max-width:700px) { .elos-ia-report { flex-wrap:wrap; } .elos-ia-report-actions { width:100%; } }
+.elos-ia.compact .elos-ia-report { flex-wrap:wrap; }
+.elos-ia.compact .elos-ia-report-actions { width:100%; }

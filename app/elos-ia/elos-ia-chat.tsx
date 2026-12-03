@@ -4,13 +4,15 @@ import { useEffect,useRef,useState,type ChangeEvent,type KeyboardEvent } from "r
 import { createClient } from "@/lib/supabase/client";
 import { ElosIaAnswer } from "./elos-ia-visuals";
 import { sanitizeElosIaVisuals, type ElosIaVisual } from "@/lib/elos-ia/visuals.mjs";
+import { ElosIaReportCard } from "./elos-ia-report-card";
+import { sanitizeReports, type ReportCard } from "@/lib/reports/catalog.mjs";
 import { ElosIaActionCard,type ElosIaClientAction } from "./elos-ia-action-card";
 
 export type ElosIaChatPersona={key:string;label:string;tagline:string;pilotNote:string|null;suggestions:string[];sources:Array<{label:string;available:boolean}>};
 export type ElosIaPageContext={pathname?:string|null;module?:string|null;screen?:string|null;eyebrow?:string|null;activeProjectLabel?:string|null};
 type Quota={dailyBlocked:boolean;monthlyBlocked:boolean};
-type ChatMessage={id:string;role:"user"|"assistant";content:string;error?:boolean;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;attachments?:string[];actions?:ElosIaClientAction[];visuals?:ElosIaVisual[]};
-type ChatResponse={ok?:boolean;text?:string;error?:string;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;quota?:Quota|null;actions?:ElosIaClientAction[];visuals?:unknown};
+type ChatMessage={id:string;role:"user"|"assistant";content:string;error?:boolean;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;attachments?:string[];actions?:ElosIaClientAction[];visuals?:ElosIaVisual[];reports?:ReportCard[]};
+type ChatResponse={ok?:boolean;text?:string;error?:string;consultas?:Array<{nome:string;ok:boolean}>;tokens?:number;quota?:Quota|null;actions?:ElosIaClientAction[];visuals?:unknown;reports?:unknown};
 type UploadedAttachment={path:string;fileName:string;mimeType:string;size:number};
 type StoredChat={personaKey?:string;threads?:Record<string,ChatMessage[]>};
 
@@ -25,7 +27,7 @@ function restoreThreads(value:unknown,personas:ElosIaChatPersona[]):Record<strin
   const result:Record<string,ChatMessage[]>={};
   for(const persona of personas){
     const rows=(value as Record<string,unknown>)[persona.key];if(!Array.isArray(rows))continue;
-    result[persona.key]=rows.slice(-60).filter((message):message is ChatMessage=>Boolean(message)&&typeof message==="object"&&typeof message.id==="string"&&(message.role==="user"||message.role==="assistant")&&typeof message.content==="string").map((message)=>({...message,visuals:sanitizeElosIaVisuals(message.visuals),consultas:Array.isArray(message.consultas)?message.consultas.filter((source)=>source&&typeof source.nome==="string"&&typeof source.ok==="boolean"):[],attachments:Array.isArray(message.attachments)?message.attachments.filter((name)=>typeof name==="string"):[],actions:Array.isArray(message.actions)?message.actions.filter((action)=>action&&typeof action.id==="string"&&typeof action.actionType==="string"&&typeof action.title==="string"&&typeof action.status==="string"):[]}));
+    result[persona.key]=rows.slice(-60).filter((message):message is ChatMessage=>Boolean(message)&&typeof message==="object"&&typeof message.id==="string"&&(message.role==="user"||message.role==="assistant")&&typeof message.content==="string").map((message)=>({...message,reports:sanitizeReports(message.reports),visuals:sanitizeElosIaVisuals(message.visuals),consultas:Array.isArray(message.consultas)?message.consultas.filter((source)=>source&&typeof source.nome==="string"&&typeof source.ok==="boolean"):[],attachments:Array.isArray(message.attachments)?message.attachments.filter((name)=>typeof name==="string"):[],actions:Array.isArray(message.actions)?message.actions.filter((action)=>action&&typeof action.id==="string"&&typeof action.actionType==="string"&&typeof action.title==="string"&&typeof action.status==="string"):[]}));
   }
   return result;
 }
@@ -93,7 +95,7 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
       const response=await fetch("/api/elos-ia/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({persona:key,question,history,attachments,pageContext,feasibilityProposalId})});
       const payload=await response.json().catch(()=>null) as ChatResponse|null;if(payload?.quota)setQuota(payload.quota);
       if(!response.ok||!payload?.ok||typeof payload.text!=="string"){append(key,{id:nextId(),role:"assistant",error:true,content:payload?.error??"O Elos IA não conseguiu responder agora. Tente novamente."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
-      else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],visuals:sanitizeElosIaVisuals(payload.visuals)});
+      else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],reports:sanitizeReports(payload.reports),visuals:sanitizeElosIaVisuals(payload.visuals)});
     }catch(error){append(key,{id:nextId(),role:"assistant",error:true,content:error instanceof Error?error.message:"Sem conexão com o Elos OS."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
     finally{setPendingPersona(null);onBusyChange?.(false);}
   }
@@ -113,6 +115,7 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
         {messages.map((message,index)=><article key={message.id} ref={index===messages.length-1?lastMessageRef:undefined} className={`elos-ia-message ${message.role} ${message.error?"error":""} ${message.visuals?.length?"has-visuals":""}`}>
           {message.role==="assistant"&&!message.error?<ElosIaAnswer text={message.content} visuals={message.visuals}/>:<p>{message.content}</p>}
           {message.attachments?.length?<div className="elos-ia-message-files">{message.attachments.map((name)=><span key={name}>📎 {name}</span>)}</div>:null}
+          {message.role==="assistant"&&!message.error?sanitizeReports(message.reports).map(report=><ElosIaReportCard key={report.path} report={report}/>):null}
           {message.actions?.map((action)=><ElosIaActionCard key={action.id} action={action} onChange={(next)=>replaceAction(personaKey,message.id,next)}/>) }
           {message.role==="assistant"&&!message.error?<footer>{uniqueSources(message.consultas??[]).length?<><span>Usou</span>{uniqueSources(message.consultas??[]).map((c)=><span key={c.nome} className={`elos-ia-chip ${c.ok?"":"off"}`}>{c.nome}</span>)}</>:<span>Respondeu sem ferramentas</span>}</footer>:null}
         </article>)}

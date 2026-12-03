@@ -1,3 +1,5 @@
+import { REPORT_TOOL, reportToolSchemas, reportInstructions, generateFinancialReport } from "./report-tool";
+import { isFinancialReportRequest, type ReportCard } from "@/lib/reports/catalog.mjs";
 // Elos IA — orquestração de uma pergunta (somente servidor).
 import { isFeasibilityImportRequest, isFeasibilitySpreadsheetImportCandidate } from "./feasibility-import.mjs";
 import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS, FEASIBILITY_EXTRACTION_INSTRUCTIONS } from "./feasibility-chat.mjs";
@@ -29,7 +31,7 @@ export type ElosIaActionView = {
   requiredPermission:string; canExecute:boolean; createdAt:string; expiresAt:string;
 };
 export type ElosIaAnswer =
-  | { ok:true; text:string; persona:ElosIaPersonaKey; consultas:Array<{nome:string;ok:boolean}>; quota:ElosIaQuotaView; actions:ElosIaActionView[]; visuals:ElosIaVisual[] }
+  | { ok:true; text:string; persona:ElosIaPersonaKey; consultas:Array<{nome:string;ok:boolean}>; quota:ElosIaQuotaView; actions:ElosIaActionView[]; visuals:ElosIaVisual[]; reports?:ReportCard[] }
   | { ok:false; status:number; error:string; quota?:ElosIaQuotaView };
 
 export function elosIaToday() {
@@ -70,6 +72,7 @@ function finalText(text: string, status: "ok" | "incomplete" | "empty") {
   return text;
 }
 function toolLabel(name:string){
+  if(name===REPORT_TOOL)return "Relatório financeiro em PDF";
   if(isElosIaCommercialTool(name))return elosIaCommercialToolLabel(name);
   if(isScheduleActionTool(name))return scheduleActionToolLabel(name);
   if(isElosIaFinanceActionTool(name))return elosIaFinanceActionToolLabel(name);
@@ -159,14 +162,17 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
 
   const toolContext:ElosIaToolContext={supabase:workspace.supabase,companyId:workspace.companyId,activeProjectId:activeProject?.id??null,projects,today,can:access.can,cache:new Map()};
   const actionContext:ElosIaActionToolContext={...toolContext,userId:workspace.userId,turnId,persona:persona.key,attachmentNames:registeredAttachments.map((file)=>file.fileName)};
-  const instructions=buildElosIaInstructions(persona,{today,companyName:workspace.company.name,activeProjectLabel:activeProject?[activeProject.code,activeProject.name].filter(Boolean).join(" · "):null,projectCount:projects.length,userName:profileResult.data?.full_name?.trim()||workspace.email.split("@")[0]||"Usuário",roleName:workspace.role.name??workspace.roleKey});
+  const baseInstructions=buildElosIaInstructions(persona,{today,companyName:workspace.company.name,activeProjectLabel:activeProject?[activeProject.code,activeProject.name].filter(Boolean).join(" · "):null,projectCount:projects.length,userName:profileResult.data?.full_name?.trim()||workspace.email.split("@")[0]||"Usuário",roleName:workspace.role.name??workspace.roleKey});
+  const reportsEnabled=persona.key==="diretoria"||persona.key==="financeiro";
+  const instructions=baseInstructions+(reportsEnabled?"\n"+reportInstructions:"");
+  const reports:ReportCard[]=[];
   const actionTools=elosIaActionToolsForPersona(persona.key);
   const scheduleTools=scheduleToolsForPersona(persona.key);
   const financeTools=elosIaFinanceToolsForPersona(persona.key);
   const financeActionTools=elosIaFinanceActionToolsForPersona(persona.key);
   const worksiteTools=elosIaWorksiteToolsForPersona(persona.key);
   const commercialTools=elosIaCommercialToolsForPersona(persona.key);
-  let tools=[...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
+  let tools=[...reportToolSchemas(reportsEnabled),...scheduleActionToolSchemas(scheduleTools),...elosIaToolSchemas(persona.tools),...elosIaWorksiteToolSchemas(worksiteTools),...elosIaFinanceToolSchemas(financeTools),...elosIaActionToolSchemas(actionTools),...elosIaFinanceActionToolSchemas(financeActionTools),...elosIaCommercialToolSchemas(commercialTools)];
   const routingQuestion=input.routingQuestion??question;
   let feasibilityRequest=reread||isFeasibilityImportRequest(routingQuestion,actionContext.attachmentNames,question);
   const workbooks=new Map<string,FeasibilityWorkbook>();
@@ -198,7 +204,8 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     // Sequence is assigned before await: runAgentTurn executes each round in parallel.
     const sequence = nextSequence++;
     const result = await (
-      isScheduleActionTool(name) ? runScheduleActionTool(actionContext as ScheduleActionContext,scheduleTools,name,args)
+      name===REPORT_TOOL ? (reportsEnabled?generateFinancialReport({...toolContext,userId:workspace.userId,companyName:workspace.company.name},args,reports):Promise.resolve({erro:"Relatórios financeiros não disponíveis neste perfil."}))
+      : isScheduleActionTool(name) ? runScheduleActionTool(actionContext as ScheduleActionContext,scheduleTools,name,args)
       : isElosIaFinanceActionTool(name) ? runElosIaFinanceActionTool(actionContext,financeActionTools,name,args)
       : isElosIaActionTool(name) ? runElosIaActionTool(actionContext,actionTools,name,args)
       : isElosIaFinanceTool(name) ? runElosIaFinanceTool(toolContext,financeTools,name,args)
@@ -216,6 +223,8 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     return estimatedCostUsd;
   };
 
+  let firstModelCall=true;
+  const forceReport=reportsEnabled&&isFinancialReportRequest(input.routingQuestion??question,input.history);
   try{
     const result=feasibilityRequest?await extractFeasibilityOnce(
       ()=>createOpenAiResponse({config,instructions:instructions+"\n"+FEASIBILITY_EXTRACTION_INSTRUCTIONS,input:[{role:"user",content:userContent}],tools,toolChoice:{type:"function",name:FEASIBILITY_TOOL},timeoutMs:startedAt+FEASIBILITY_TIMEOUT_MS-Date.now(),requestTimeoutMs:FEASIBILITY_TIMEOUT_MS}),
@@ -225,7 +234,10 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
         return workbook?enrichFeasibilityFromWorkbook(args,workbook):args;
       }
     ):await runAgentTurn({
-      callModel:({input:items,toolChoice})=>createOpenAiResponse({config,instructions,input:items,tools,toolChoice,timeoutMs:startedAt+HARD_DEADLINE_MS-Date.now()}),
+      callModel:({input:items,toolChoice})=>{
+        const choice=firstModelCall&&forceReport&&toolChoice!=="none"?{type:"function" as const,name:REPORT_TOOL}:toolChoice; firstModelCall=false;
+        return createOpenAiResponse({config,instructions,input:items,tools,toolChoice:choice,timeoutMs:startedAt+HARD_DEADLINE_MS-Date.now()});
+      },
       runTool:runObservedTool,
       history:trimHistory(input.history),question,userContent,maxRounds:config.maxRounds,turnTokenBudget:config.turnTokenBudget,deadlineAt:startedAt+ANSWER_DEADLINE_MS,
     });
@@ -242,12 +254,13 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       today,
       generatedAt:new Date(startedAt).toISOString(),
     });
-    return {ok:true,text:finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals};
+    return {ok:true,text:finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals,reports};
   }catch(error){
     const partial=error as {usage?:AgentUsage;toolTrace?:AgentToolTrace[]};
     const usage=partial.usage??emptyUsage();
     console.error("[elos-ia] Falha ao responder:",error);
     const estimatedCostUsd=await record("error",usage,partial.toolTrace??[]);
+    if(reports.length)return {ok:true,text:"O relatório foi gerado com os dados do sistema. Abra o PDF para conferir os indicadores, o detalhamento e os avisos de cobertura.",persona:persona.key,consultas:[{nome:"Relatório financeiro em PDF",ok:true}],quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd),actions:[],visuals:[],reports};
     // If the study was already saved, retain its card even when a later step fails.
     if(feasibilityRequest){
       const actions=await loadTurnActions(access,turnId);

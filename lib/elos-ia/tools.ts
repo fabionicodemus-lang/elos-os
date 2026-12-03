@@ -134,7 +134,7 @@ class ToolError extends Error {}
 
 type ProjectScope = { project: ElosIaProject | null; label: string };
 
-function resolveProject(context: ElosIaToolContext, raw: unknown, allowAll: boolean): ProjectScope {
+export function resolveProject(context: ElosIaToolContext, raw: unknown, allowAll: boolean): ProjectScope {
   const requested = text(raw);
   const options = context.projects.map(projectLabel).join("; ") || "nenhuma obra cadastrada";
 
@@ -180,17 +180,17 @@ const FORECAST_PERMISSIONS = ["schedule.view", "budgets.view", "payables.view", 
 // ---------------------------------------------------------------------------
 
 type PayableRecord = {
-  id: string; due_date: string; amount: number; adjusted_amount: number; status: string; document: string | null; installment_label: string | null;
+  id: string; project_id: string; projects: {name:string}|{name:string}[]|null; supplier_id?:string; client_id?:string; due_date: string; amount: number; adjusted_amount: number; status: string; document: string | null; installment_label: string | null;
   paid_at: string | null; paid_amount: number | null;
   suppliers: { legal_name: string; trade_name: string | null } | { legal_name: string; trade_name: string | null }[] | null;
 };
 
-function loadPayables(context: ElosIaToolContext, projectId: string | null) {
+export function loadPayables(context: ElosIaToolContext, projectId: string | null) {
   return cached(context, `payables:${projectId ?? "all"}`, async (): Promise<PayableSummaryRow[]> => {
     const result = await fetchAllRows<PayableRecord>(async (from, to) => {
       let query = context.supabase
         .from("payables")
-        .select("id, due_date, amount, adjusted_amount, status, document, installment_label, paid_at, paid_amount, suppliers(legal_name, trade_name)")
+        .select("id, project_id, supplier_id, projects(name), due_date, amount, adjusted_amount, status, document, installment_label, paid_at, paid_amount, suppliers(legal_name, trade_name)")
         .eq("company_id", context.companyId)
         ;
       if (projectId) query = query.eq("project_id", projectId);
@@ -203,6 +203,7 @@ function loadPayables(context: ElosIaToolContext, projectId: string | null) {
       const supplier = relatedOne(row.suppliers);
       return {
         id: row.id,
+        projectId: row.project_id, projectName: relatedOne(row.projects)?.name ?? null, supplierId: row.supplier_id,
         status: row.status,
         dueDate: row.due_date,
         paidAt: row.paid_at,
@@ -219,18 +220,18 @@ function loadPayables(context: ElosIaToolContext, projectId: string | null) {
 }
 
 type ReceivableRecord = {
-  id: string; due_date: string; amount: number; adjusted_amount: number | null; status: string; category: string;
+  id: string; project_id: string; projects: {name:string}|{name:string}[]|null; supplier_id?:string; client_id?:string; due_date: string; amount: number; adjusted_amount: number | null; status: string; category: string;
   sequence_number: number | null; sequence_total: number | null; paid_at: string | null; paid_amount: number | null;
   clients: { name: string } | { name: string }[] | null;
   units: { code: string } | { code: string }[] | null;
 };
 
-function loadReceivables(context: ElosIaToolContext, projectId: string | null) {
+export function loadReceivables(context: ElosIaToolContext, projectId: string | null) {
   return cached(context, `receivables:${projectId ?? "all"}`, async (): Promise<ReceivableSummaryRow[]> => {
     const result = await fetchAllRows<ReceivableRecord>(async (from, to) => {
       let query = context.supabase
         .from("receivables")
-        .select("id, due_date, amount, adjusted_amount, status, category, sequence_number, sequence_total, paid_at, paid_amount, clients(name), units(code)")
+        .select("id, project_id, client_id, projects(name), due_date, amount, adjusted_amount, status, category, sequence_number, sequence_total, paid_at, paid_amount, clients(name), units(code)")
         .eq("company_id", context.companyId)
         ;
       if (projectId) query = query.eq("project_id", projectId);
@@ -241,6 +242,7 @@ function loadReceivables(context: ElosIaToolContext, projectId: string | null) {
     const history = await loadTitlePaymentHistory({supabase:context.supabase,companyId:context.companyId,projectId,titleKind:"receivable",titleIds:result.data.map(row => row.id)});
     return result.data.map((row) => ({
       id: row.id,
+      projectId: row.project_id, projectName: relatedOne(row.projects)?.name ?? null, clientId: row.client_id,
       status: row.status,
       dueDate: row.due_date,
       paidAt: row.paid_at,
@@ -257,7 +259,7 @@ function loadReceivables(context: ElosIaToolContext, projectId: string | null) {
   });
 }
 
-function loadForecast(context: ElosIaToolContext, projectId: string) {
+export function loadForecast(context: ElosIaToolContext, projectId: string) {
   return cached(context, `forecast:${projectId}`, () =>
     loadProjectForecast({ supabase: context.supabase, companyId: context.companyId, projectId, asOfDate: context.today }),
   );
