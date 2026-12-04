@@ -13,6 +13,9 @@ import { EobraSaleDetails } from "@/components/eobra-sale-details";
 import type { ContractAdjustment, AdjustmentCalculation } from "@/lib/contract-adjustments/types";
 import { updateSale } from "../actions";
 import { SalePrintButton } from "./print-button";
+import { SalePrintDocument } from "./sale-print-document";
+import { buildSalePrintPlan } from "@/lib/finance/sale-print-plan.mjs";
+import { logoDataUrl } from "@/lib/branding/logo.mjs";
 import {
   cancelReceivable,
   createReceivableSeries,
@@ -288,6 +291,15 @@ export default async function SaleDetailPage({
     const planDifference = totals ? Math.round((Number(sale.total_amount)-totals.base)*100)/100 : 0;
     const correctionRule = contractPolicy?.mode === "none" ? "Sem reajuste" : contractPolicy?.mode === "phased" ? "Até / após as chaves" : contractPolicy?.mode === "pending" ? "Definição pendente" : importedPolicy ? "Condições históricas por parcela (eObra)" : "Condições registradas nas parcelas";
     const indexName = (id:string|null) => correctionIndices.find(index=>index.id===id)?.code || (id ? "Índice cadastrado" : "Sem índice");
+    const printCorrectionRule = policyResult.error ? "conforme contrato" : contractPolicy?.mode === "none" ? "sem reajuste" : contractPolicy?.mode === "phased" ? `${indexName(contractPolicy.pre_index_id)} até as chaves e ${indexName(contractPolicy.post_index_id)} após as chaves` : contractPolicy?.mode === "pending" ? "definição pendente" : "conforme contrato, aplicado parcela a parcela";
+    const printPlan = report ? buildSalePrintPlan(report.rows) : null;
+    const [companyBrand, projectBrand] = report ? await Promise.all([
+      supabase.from("companies").select("report_logo_png").eq("id", companyId).maybeSingle(),
+      supabase.from("projects").select("report_logo_png").eq("company_id", companyId).eq("id", sale.project_id).maybeSingle(),
+    ]) : [null, null];
+    const printIndexLabel = report ? [...new Set(report.rows.filter(item=>item.row.status!=="cancelled").map(item=>receivableCorrectionLabel(item.row, correctionLabels.labels)))].join(" / ") || "—" : "—";
+    const activeUnitCodes = saleUnits.filter(item=>item.status==="active").map(item=>relatedOne(item.units)?.code).filter(Boolean) as string[];
+    const printUnitLabel = activeUnitCodes.length > 1 ? `Unidades ${activeUnitCodes.join(", ")}` : `Unidade ${activeUnitCodes[0] ?? unit?.code ?? "—"}`;
     return <AppShell activeGroup={fromReceivables?"finance":"commercial"} activeItem={fromReceivables?"receivables":"sales"} eyebrow="Comercial · Espelho de venda" title={`Venda ${sale.number}`} description={`${company.name} · ${project?.name ?? "Empreendimento"}`} actions={<>
       <Link prefetch={false} className="elos-button" href={backHref}>{backLabel}</Link>
       <SalePrintButton disabled={!report || Boolean(saleUnitsResult.error) || correctionLabels.unavailable} />
@@ -300,6 +312,14 @@ export default async function SaleDetailPage({
       {requestedEdit ? <div className="auth-message error workspace-message">{canEditSale||canManagePlan ? "Selecione o empreendimento desta venda no cabeçalho antes de editar." : "Seu perfil possui acesso somente para consulta."}</div>:null}
       {correctionLabels.unavailable ? <p className="auth-message error">Não foi possível conferir os índices históricos das parcelas. A impressão ficará disponível após essa conferência.</p> : null}
       <div className="sale-report-page">
+        {totals && report && printPlan ? <SalePrintDocument
+          companyName={company.name} projectName={project?.name ?? "Empreendimento"} saleNumber={sale.number} today={today}
+          active={sale.status==="active"} clientName={client?.name ?? "Não informado"} taxId={client?.tax_id ?? null}
+          unitLabel={printUnitLabel} saleDate={sale.sale_date} contractNumber={sale.contract_number} brokerName={sale.broker_name}
+          commissionText={`${decimal(sale.commission_pct,2)}% · ${money(sale.commission_amount)}`} indexLabel={printIndexLabel}
+          correctionRule={printCorrectionRule} contractAmount={Number(sale.total_amount)}
+          companyLogo={logoDataUrl(companyBrand?.data?.report_logo_png)} projectLogo={logoDataUrl(projectBrand?.data?.report_logo_png)}
+          totals={totals} plan={printPlan}/> : null}
         <ReportBranding supabase={supabase} companyId={companyId} companyName={company.name} projectId={sale.project_id} projectName={project?.name} printOnly={false}/>
         <section className="registry-table-panel sale-report-identification">
           <div className="section-heading"><div><span>{company.name} · {project?.name ?? "Empreendimento"}</span><h2>Espelho da venda {sale.number}</h2></div><p>Posição em {dateBR(today)} · <span className={`status-badge ${sale.status}`}>{sale.status==="active"?"Ativa":"Cancelada"}</span></p></div>
