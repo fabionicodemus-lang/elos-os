@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { approveMaterialQuotation, saveMaterialQuotation, saveMaterialSupplierOffer } from "./actions";
+import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { approveMaterialQuotation, saveMaterialQuotation, saveMaterialSupplierOffer, saveNativeSupplierOffer } from "./actions";
 
 
 // Lista vazia estável: um "[]" no valor padrão das props cria uma lista nova a cada
@@ -127,20 +127,76 @@ export function MaterialQuotationDialog({ eligibleItems, suppliers, quotation, q
   </>;
 }
 
-type OfferRow = { quotation_item_id: string; quantity_offered: number; unit_price: number; discount_percent: number; tax_percent: number; freight_amount: number; other_cost_amount: number; brand: string; manufacturer: string; delivery_days: number | null; meets_specification: boolean; technical_notes: string };
-
-export function SupplierOfferForm({ quotationId, supplier, items, offer, offerItems = EMPTY_LIST }: {
-  quotationId: string; supplier: QuotationSupplierRecord; items: QuotationItemRecord[]; offer?: OfferRecord | null; offerItems?: OfferItemRecord[];
+type OfferRow = { quotation_item_id: string; item_name?:string; quantity_offered: number|null; unit_price: number|null; discount_percent: number|null; tax_percent: number|null; freight_amount: number|null; other_cost_amount: number|null; brand: string; manufacturer: string; delivery_days: number | null; meets_specification: boolean; technical_notes: string };
+export type NativeOffer = {id:string;payload:Record<string,unknown>;
+  quotations:{id:string;title:string;quotation_number:string}[];
+  invites:(QuotationSupplierRecord&{quotation_id:string})[];
+  quotationItems:(QuotationItemRecord&{quotation_id:string})[];
+  offers:(OfferRecord&{quotation_id:string;updated_at:string})[];
+};
+const str=(v:unknown)=>typeof v==='string'?v:'';
+const numeric=(v:unknown)=>v==null||v===''?null:Number(v);
+export function SupplierOfferForm({ quotationId, supplier, items, offer, offerItems = EMPTY_LIST, native }: {
+  quotationId: string; supplier: QuotationSupplierRecord; items: QuotationItemRecord[]; offer?: OfferRecord | null; offerItems?: OfferItemRecord[]; native?:NativeOffer;
 }) {
-  const offerMap = useMemo(() => new Map(offerItems.map((item) => [item.quotation_item_id,item])), [offerItems]);
-  const [rows,setRows] = useState<OfferRow[]>(items.map((item) => {
-    const current=offerMap.get(item.id);
-    return { quotation_item_id:item.id, quantity_offered:Number(current?.quantity_offered ?? item.quantity_to_quote), unit_price:Number(current?.unit_price ?? 0), discount_percent:Number(current?.discount_percent ?? 0), tax_percent:Number(current?.tax_percent ?? 0), freight_amount:Number(current?.freight_amount ?? 0), other_cost_amount:Number(current?.other_cost_amount ?? 0), brand:current?.brand ?? "", manufacturer:current?.manufacturer ?? "", delivery_days:current?.delivery_days ?? null, meets_specification:current?.meets_specification ?? true, technical_notes:current?.technical_notes ?? "" };
-  }));
-  function update(index:number,patch:Partial<OfferRow>){ setRows((current)=>current.map((row,i)=>i===index?{...row,...patch}:row)); }
-  function total(row:OfferRow){ const subtotal=row.quantity_offered*row.unit_price*(1-row.discount_percent/100); return subtotal*(1+row.tax_percent/100)+row.freight_amount+row.other_cost_amount; }
-  const grandTotal=rows.reduce((sum,row)=>sum+total(row),0);
-  return <details className="quotation-offer-card" open={!offer}><summary><div><span>{supplier.status === "responded" ? "Proposta recebida" : "Aguardando proposta"}</span><strong>{supplier.supplier_name}</strong></div><b>{offer ? money(offer.total_delivered_cost) : "Registrar preços"}</b></summary><form action={saveMaterialSupplierOffer}><input type="hidden" name="quotation_id" value={quotationId}/><input type="hidden" name="supplier_id" value={supplier.supplier_id}/><input type="hidden" name="items_json" value={JSON.stringify(rows)}/><div className="quotation-offer-terms"><label>Proposta nº<input name="proposal_number" defaultValue={offer?.proposal_number ?? ""}/></label><label>Data da proposta<input name="proposal_date" type="date" defaultValue={offer?.proposal_date ?? isoDate()}/></label><label>Validade<input name="validity_date" type="date" defaultValue={offer?.validity_date ?? isoDate(15)}/></label><label>Prazo geral (dias)<input name="delivery_days" type="number" min="0" defaultValue={offer?.delivery_days ?? ""}/></label><label className="wide">Condição de pagamento<input name="payment_terms" defaultValue={offer?.payment_terms ?? ""}/></label><label>Frete / entrega<input name="freight_terms" defaultValue={offer?.freight_terms ?? ""}/></label><label>Garantia<input name="warranty_terms" defaultValue={offer?.warranty_terms ?? ""}/></label></div><div className="quotation-offer-items">{rows.map((row,index)=>{const item=items[index]; return <article key={item.id}><div className="quotation-offer-item-head"><div><strong>{item.input_code} · {item.input_name}</strong><span>{item.request_number} · {item.cost_center_name} · solicitado {quantity(item.quantity_to_quote)} {item.unit_snapshot}</span></div><b>{money(total(row))}</b></div><div className="quotation-offer-item-grid"><label>Qtd. ofertada<input type="number" min="0" max={item.quantity_to_quote} step="0.000001" value={row.quantity_offered} onChange={(e)=>update(index,{quantity_offered:Number(e.target.value)})}/></label><label>Preço unitário<input type="number" min="0" step="0.000001" value={row.unit_price} onChange={(e)=>update(index,{unit_price:Number(e.target.value)})}/></label><label>Desconto %<input type="number" min="0" max="100" step="0.01" value={row.discount_percent} onChange={(e)=>update(index,{discount_percent:Number(e.target.value)})}/></label><label>Impostos %<input type="number" min="0" max="100" step="0.01" value={row.tax_percent} onChange={(e)=>update(index,{tax_percent:Number(e.target.value)})}/></label><label>Frete alocado<input type="number" min="0" step="0.01" value={row.freight_amount} onChange={(e)=>update(index,{freight_amount:Number(e.target.value)})}/></label><label>Outros custos<input type="number" min="0" step="0.01" value={row.other_cost_amount} onChange={(e)=>update(index,{other_cost_amount:Number(e.target.value)})}/></label><label>Marca<input value={row.brand} onChange={(e)=>update(index,{brand:e.target.value})}/></label><label>Fabricante<input value={row.manufacturer} onChange={(e)=>update(index,{manufacturer:e.target.value})}/></label><label>Entrega (dias)<input type="number" min="0" value={row.delivery_days ?? ""} onChange={(e)=>update(index,{delivery_days:e.target.value?Number(e.target.value):null})}/></label><label className="quotation-spec"><input type="checkbox" checked={row.meets_specification} onChange={(e)=>update(index,{meets_specification:e.target.checked})}/>Atende à especificação</label><label className="wide">Observação técnica<input value={row.technical_notes} onChange={(e)=>update(index,{technical_notes:e.target.value})}/></label><div className="quotation-delivered-cost"><span>Custo posto/unit.</span><strong>{row.quantity_offered?money(total(row)/row.quantity_offered):money(0)}</strong></div></div></article>})}</div><label className="quotation-offer-notes">Observações gerais<textarea name="notes" rows={2} defaultValue={offer?.notes ?? ""}/></label><div className="quotation-offer-foot"><div><span>Total posto na obra</span><strong>{money(grandTotal)}</strong></div><button type="submit">Salvar proposta</button></div></form></details>;
+  const [state,save,pending]=useActionState(saveNativeSupplierOffer,{error:null as string|null});
+  const payload=native?.payload;
+  const [selectedQuotation,setQuotation]=useState(quotationId);
+  const [selectedSupplier,setSupplier]=useState(supplier.supplier_id);
+  const availableItems=native?native.quotationItems.filter(i=>i.quotation_id===selectedQuotation):items;
+  const availableSuppliers=native?native.invites.filter(i=>i.quotation_id===selectedQuotation):[supplier];
+  const existingOffer=native?.offers.find(o=>o.quotation_id===selectedQuotation&&o.supplier_id===selectedSupplier);
+  const [replaceExisting,setReplaceExisting]=useState(false);
+  const [rows,setRows]=useState<OfferRow[]>(()=>native?(Array.isArray(payload?.items)?payload.items:[]).map((value:Record<string,unknown>)=>({
+    quotation_item_id:str(value.quotation_item_id),item_name:str(value.item_name),quantity_offered:numeric(value.quantity_offered),unit_price:numeric(value.unit_price),discount_percent:numeric(value.discount_percent),tax_percent:numeric(value.tax_percent),freight_amount:numeric(value.freight_amount),other_cost_amount:numeric(value.other_cost_amount),brand:str(value.brand),manufacturer:str(value.manufacturer),delivery_days:numeric(value.delivery_days),meets_specification:value.meets_specification===true,technical_notes:str(value.technical_notes),
+  })):items.map(item=>{const current=offerItems.find(r=>r.quotation_item_id===item.id);return {quotation_item_id:item.id,quantity_offered:Number(current?.quantity_offered??item.quantity_to_quote),unit_price:Number(current?.unit_price??0),discount_percent:Number(current?.discount_percent??0),tax_percent:Number(current?.tax_percent??0),freight_amount:Number(current?.freight_amount??0),other_cost_amount:Number(current?.other_cost_amount??0),brand:current?.brand??'',manufacturer:current?.manufacturer??'',delivery_days:current?.delivery_days??null,meets_specification:current?.meets_specification??true,technical_notes:current?.technical_notes??''};}));
+  function update(index:number,patch:Partial<OfferRow>){setRows(current=>current.map((r,i)=>i===index?{...r,...patch}:r));}
+  function changeQuotation(value:string){setQuotation(value);setSupplier('');setReplaceExisting(false);setRows(current=>current.map(r=>({...r,quotation_item_id:''})));}
+  function total(row:OfferRow){if(row.quantity_offered==null||row.unit_price==null)return null;return row.quantity_offered*row.unit_price*(1-Number(row.discount_percent)/100)*(1+Number(row.tax_percent)/100)+Number(row.freight_amount)+Number(row.other_cost_amount);}
+  const grandTotal=rows.reduce((sum,row)=>sum+(total(row)??0),0);
+  const missing=Boolean(native)&&(!rows.length||!selectedQuotation||!selectedSupplier||!availableSuppliers.some(s=>s.supplier_id===selectedSupplier)||rows.some(r=>!availableItems.some(i=>i.id===r.quotation_item_id)||r.quantity_offered==null||r.quantity_offered<=0||r.unit_price==null)||new Set(rows.map(r=>r.quotation_item_id)).size!==rows.length);
+  const value=(key:string,fallback:unknown)=>native?str(payload?.[key]):str(fallback);
+  return <details className="quotation-offer-card" open={Boolean(native)||!offer}>
+    <summary><div><span>{native?'Conferir documento recebido':supplier.status==='responded'?'Proposta recebida':'Aguardando proposta'}</span><strong>{native?str(payload?.supplierName)||supplier.supplier_name:supplier.supplier_name}</strong></div><b>{offer?money(offer.total_delivered_cost):'Registrar preços'}</b></summary>
+    <form action={native?save:saveMaterialSupplierOffer}>
+      <input type="hidden" name="proposal_id" value={native?.id??''}/><input type="hidden" name="quotation_id" value={selectedQuotation}/><input type="hidden" name="supplier_id" value={selectedSupplier}/><input type="hidden" name="items_json" value={JSON.stringify(rows)}/><input type="hidden" name="expected_offer_updated_at" value={existingOffer?.updated_at??''}/>
+      {native?<section className="quotation-offer-terms">
+        <p className="wide">Confira os campos extraídos antes de salvar. Campos vazios não constam no documento. Cada linha precisa corresponder a um item da cotação.</p>
+        <label>Cotação<select value={selectedQuotation} onChange={e=>changeQuotation(e.target.value)} required><option value="">Selecione a cotação</option>{native.quotations.map(q=><option key={q.id} value={q.id}>{q.quotation_number} · {q.title}</option>)}</select></label>
+        <label>Fornecedor<select value={selectedSupplier} onChange={e=>{setSupplier(e.target.value);setReplaceExisting(false);}} required><option value="">Selecione o fornecedor</option>{availableSuppliers.map(s=><option key={s.supplier_id} value={s.supplier_id}>{s.supplier_name}</option>)}</select></label>
+        {!native.quotations.length?<p className="wide">Não há cotação recebendo propostas nesta obra. Os valores extraídos estão preservados abaixo. Crie a cotação e convide o fornecedor em Orçamentos de Materiais; depois reabra este documento pela conversa da IA.</p>:null}
+        {selectedQuotation&&!availableSuppliers.length?<p className="wide">Convide o fornecedor nesta cotação para registrar a proposta.</p>:null}
+        {existingOffer?<label className="wide"><input type="checkbox" name="replace_existing" checked={replaceExisting} onChange={e=>setReplaceExisting(e.target.checked)}/>Substituir a proposta já registrada deste fornecedor ({money(existingOffer.total_delivered_cost)}) pelos valores conferidos abaixo.</label>:null}
+      </section>:null}
+      <div className="quotation-offer-terms">
+        <label>Proposta nº<input name="proposal_number" defaultValue={value('proposalNumber',offer?.proposal_number)}/></label>
+        <label>Data da proposta<input name="proposal_date" type="date" defaultValue={native?value('proposalDate',''):offer?.proposal_date??isoDate()}/></label>
+        <label>Validade<input name="validity_date" type="date" defaultValue={native?value('validityDate',''):offer?.validity_date??isoDate(15)}/></label>
+        <label>Prazo geral (dias)<input name="delivery_days" type="number" min="0" defaultValue={native?numeric(payload?.deliveryDays)??'':offer?.delivery_days??''}/></label>
+        <label className="wide">Condição de pagamento<input name="payment_terms" defaultValue={value('paymentTerms',offer?.payment_terms)}/></label>
+        <label>Frete / entrega<input name="freight_terms" defaultValue={value('freightTerms',offer?.freight_terms)}/></label>
+        <label>Garantia<input name="warranty_terms" defaultValue={value('warrantyTerms',offer?.warranty_terms)}/></label>
+      </div>
+      <div className="quotation-offer-items">{rows.map((row,index)=>{const item=availableItems.find(i=>i.id===row.quotation_item_id);return <article key={index}>
+        <div className="quotation-offer-item-head"><div><strong>{row.item_name||[item?.input_code,item?.input_name].filter(Boolean).join(' · ')||`Item ${index+1}`}</strong>{item?<span>{item.request_number} · {item.cost_center_name} · solicitado {quantity(item.quantity_to_quote)} {item.unit_snapshot}</span>:<span>Selecione o item correspondente</span>}</div><b>{total(row)==null?'Pendente':money(total(row)!)}</b></div>
+        <div className="quotation-offer-item-grid">
+          {native?<label className="wide">Item da cotação<select required value={row.quotation_item_id} onChange={e=>update(index,{quotation_item_id:e.target.value})}><option value="">Selecione</option>{availableItems.map(i=><option key={i.id} value={i.id}>{i.input_code} · {i.input_name} ({i.unit_snapshot})</option>)}</select></label>:null}
+          <label>Qtd. ofertada<input type="number" required={Boolean(native)} min={native?'0.000001':'0'} max={item?.quantity_to_quote} step="0.000001" value={row.quantity_offered??''} onChange={e=>update(index,{quantity_offered:numeric(e.target.value)})}/></label>
+          <label>Preço unitário<input type="number" required={Boolean(native)} min="0" step="0.000001" value={row.unit_price??''} onChange={e=>update(index,{unit_price:numeric(e.target.value)})}/></label>
+          {([['discount_percent','Desconto %'],['tax_percent','Impostos %'],['freight_amount','Frete alocado'],['other_cost_amount','Outros custos']] as const).map(([key,label])=><label key={key}>{label}<input type="number" min="0" max={key.endsWith('percent')?100:undefined} step="0.01" value={row[key]??''} onChange={e=>update(index,{[key]:numeric(e.target.value)})}/></label>)}
+          <label>Marca<input value={row.brand} onChange={e=>update(index,{brand:e.target.value})}/></label><label>Fabricante<input value={row.manufacturer} onChange={e=>update(index,{manufacturer:e.target.value})}/></label>
+          <label>Entrega (dias)<input type="number" min="0" value={row.delivery_days??''} onChange={e=>update(index,{delivery_days:numeric(e.target.value)})}/></label>
+          <label className="quotation-spec"><input type="checkbox" checked={row.meets_specification} onChange={e=>update(index,{meets_specification:e.target.checked})}/>Atende à especificação</label>
+          <label className="wide">Observação técnica<input value={row.technical_notes} onChange={e=>update(index,{technical_notes:e.target.value})}/></label>
+        </div>
+        {native?<button className="elos-button" type="button" onClick={()=>setRows(current=>current.filter((_,i)=>i!==index))}>Remover linha</button>:null}
+      </article>})}</div>
+      <label className="quotation-offer-notes">Observações gerais<textarea name="notes" rows={2} defaultValue={value('notes',offer?.notes)}/></label>
+      {state.error?<p className="auth-message error" role="alert">{state.error}</p>:null}
+      {missing?<p className="auth-message">Complete os campos pendentes e selecione um item diferente para cada linha.</p>:null}
+      <div className="quotation-offer-foot"><div><span>{rows.some(r=>total(r)==null)?'Subtotal preenchido':'Total posto na obra'}</span><strong>{money(grandTotal)}</strong></div><button type="submit" disabled={pending||missing||Boolean(existingOffer&&!replaceExisting)}>{pending?'Salvando…':native?'Conferido · salvar proposta':'Salvar proposta'}</button></div>
+    </form>
+  </details>;
 }
 
 export function QuotationAwardForm({ quotationId, awardMode, items, offerItems, supplierNames }: {

@@ -1,3 +1,5 @@
+import {loadNativeDraft} from '@/lib/elos-ia/native-draft';
+import {NativeDocumentSource} from '@/components/native-document-source';
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
@@ -28,9 +30,12 @@ function quantity(value:number,digits=4){return new Intl.NumberFormat("pt-BR",{m
 function dateBR(value?:string|null){return value?new Intl.DateTimeFormat("pt-BR",{timeZone:"UTC"}).format(new Date(`${value.slice(0,10)}T12:00:00Z`)):"—";}
 function supplierName(supplier?:SupplierOption|null){return supplier?supplier.trade_name||supplier.legal_name:"Fornecedor não localizado";}
 
-export default async function MaterialQuotationsPage({searchParams}:{searchParams:Promise<{quotation?:string;q?:string;status?:string;new?:string;edit?:string;success?:string;error?:string}>}){
+export default async function MaterialQuotationsPage({searchParams}:{searchParams:Promise<{proposta_ia?:string;quotation?:string;q?:string;status?:string;new?:string;edit?:string;success?:string;error?:string}>}){
   const params=await searchParams;
-  const {supabase,company,companyId,projectId,roleKey}=await requireCompanyPermission("procurement.quotations.view");
+  const {supabase,company,companyId,projectId:activeProjectId,roleKey}=await requireCompanyPermission("procurement.quotations.view");
+  const {draft,error:draftError}=await loadNativeDraft(supabase,companyId,params.proposta_ia,'procurement_supplier_offer');
+  const projectId=draft?.project_id??activeProjectId;
+  if(draft?.status==='executed'&&typeof draft.result?.quotation_id==='string')params.quotation=draft.result.quotation_id;
   const privileged=roleKey==="owner"||roleKey==="admin";
   const permission=(key:string)=>privileged?Promise.resolve({data:true,error:null}):supabase.rpc("has_company_permission",{target_company_id:companyId,target_permission:key});
 
@@ -41,7 +46,7 @@ export default async function MaterialQuotationsPage({searchParams}:{searchParam
     projectId?fetchAllRows<Quotation>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotations").select("id,is_historical,original_date,history_reason,company_id,project_id,sequence_no,quotation_number,title,status,award_mode,response_deadline,desired_delivery_date,payment_terms,delivery_address,notes,invited_suppliers_count,responses_count,total_awarded_amount,opened_at,analysis_started_at,approved_at,approval_notes,cancellation_reason,created_at").eq("company_id",companyId).eq("project_id",projectId).order("created_at",{ascending:false}).range(from,to);return{data:(data??[])as Quotation[],error};}):Promise.resolve({data:[]as Quotation[],error:null}),
     projectId?fetchAllRows<QuotationItemRecord & {quotation_id:string}>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_items").select("id,quotation_id,request_item_id,request_number,input_code,input_name,unit_snapshot,cost_center_code,cost_center_name,requested_quantity,previously_ordered_quantity,quantity_to_quote,best_delivered_unit_cost,best_total_cost,notes").eq("company_id",companyId).eq("project_id",projectId).order("sort_order").range(from,to);return{data:(data??[])as(QuotationItemRecord&{quotation_id:string})[],error};}):Promise.resolve({data:[]as(QuotationItemRecord&{quotation_id:string})[],error:null}),
     projectId?fetchAllRows<QuotationSupplierRecord & {quotation_id:string}>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_suppliers").select("id,quotation_id,supplier_id,supplier_name,contact_name,contact_email,contact_phone,status,notes").eq("company_id",companyId).eq("project_id",projectId).order("supplier_name").range(from,to);return{data:(data??[])as(QuotationSupplierRecord&{quotation_id:string})[],error};}):Promise.resolve({data:[]as(QuotationSupplierRecord&{quotation_id:string})[],error:null}),
-    projectId?fetchAllRows<OfferRecord & {quotation_id:string}>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_offers").select("id,quotation_id,supplier_id,proposal_number,proposal_date,validity_date,payment_terms,delivery_days,freight_terms,warranty_terms,notes,total_delivered_cost").eq("company_id",companyId).eq("project_id",projectId).order("received_at").range(from,to);return{data:(data??[])as(OfferRecord&{quotation_id:string})[],error};}):Promise.resolve({data:[]as(OfferRecord&{quotation_id:string})[],error:null}),
+    projectId?fetchAllRows<OfferRecord & {quotation_id:string;updated_at:string}>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_offers").select("id,quotation_id,supplier_id,proposal_number,proposal_date,validity_date,payment_terms,delivery_days,freight_terms,warranty_terms,notes,total_delivered_cost,updated_at").eq("company_id",companyId).eq("project_id",projectId).order("received_at").range(from,to);return{data:(data??[])as(OfferRecord&{quotation_id:string;updated_at:string})[],error};}):Promise.resolve({data:[]as(OfferRecord&{quotation_id:string;updated_at:string})[],error:null}),
     projectId?fetchAllRows<OfferItemRecord>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_offer_items").select("id,offer_id,supplier_id,quotation_item_id,quantity_offered,unit_price,discount_percent,tax_percent,freight_amount,other_cost_amount,delivered_unit_cost,total_delivered_cost,brand,manufacturer,delivery_days,meets_specification,technical_notes,is_selected").eq("company_id",companyId).eq("project_id",projectId).order("created_at").range(from,to);return{data:(data??[])as OfferItemRecord[],error};}):Promise.resolve({data:[]as OfferItemRecord[],error:null}),
     projectId?fetchAllRows<Award>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_awards").select("id,quotation_id,quotation_item_id,supplier_id,offer_item_id,awarded_quantity,awarded_unit_cost,awarded_total_cost,justification,approved_at").eq("company_id",companyId).eq("project_id",projectId).order("approved_at").range(from,to);return{data:(data??[])as Award[],error};}):Promise.resolve({data:[]as Award[],error:null}),
     projectId?fetchAllRows<Document>(async(from,to)=>{const{data,error}=await supabase.from("procurement_material_quotation_documents").select("id,quotation_id,supplier_id,document_type,storage_path,file_name,caption,uploaded_at").eq("company_id",companyId).eq("project_id",projectId).order("uploaded_at",{ascending:false}).range(from,to);return{data:(data??[])as Document[],error};}):Promise.resolve({data:[]as Document[],error:null}),
@@ -57,7 +62,7 @@ export default async function MaterialQuotationsPage({searchParams}:{searchParam
   const quotations=quotationsResult.data;
   const itemMap=new Map<string,(QuotationItemRecord&{quotation_id:string})[]>();itemsResult.data.forEach((item)=>itemMap.set(item.quotation_id,[...(itemMap.get(item.quotation_id)??[]),item]));
   const inviteMap=new Map<string,(QuotationSupplierRecord&{quotation_id:string})[]>();invitesResult.data.forEach((item)=>inviteMap.set(item.quotation_id,[...(inviteMap.get(item.quotation_id)??[]),item]));
-  const offerMap=new Map<string,(OfferRecord&{quotation_id:string})[]>();offersResult.data.forEach((item)=>offerMap.set(item.quotation_id,[...(offerMap.get(item.quotation_id)??[]),item]));
+  const offerMap=new Map<string,(OfferRecord&{quotation_id:string;updated_at:string})[]>();offersResult.data.forEach((item)=>offerMap.set(item.quotation_id,[...(offerMap.get(item.quotation_id)??[]),item]));
   const offerItemMap=new Map<string,OfferItemRecord[]>();offerItemsResult.data.forEach((item)=>offerItemMap.set(item.offer_id,[...(offerItemMap.get(item.offer_id)??[]),item]));
   const awardMap=new Map<string,Award[]>();awardsResult.data.forEach((item)=>awardMap.set(item.quotation_id,[...(awardMap.get(item.quotation_id)??[]),item]));
   const documentMap=new Map<string,Document[]>();documentsResult.data.forEach((item)=>documentMap.set(item.quotation_id,[...(documentMap.get(item.quotation_id)??[]),item]));
@@ -81,6 +86,13 @@ export default async function MaterialQuotationsPage({searchParams}:{searchParam
   const averageCompetition=quotations.length?quotations.reduce((sum,quotation)=>sum+Number(quotation.responses_count),0)/quotations.length:0;
   const context=project?`${project.code?`${project.code} · `:""}${project.name}`:"Selecione uma obra";
 
+  if(draftError||draft?.status==='pending_review')return <AppShell activeGroup="procurement" activeItem="material-quotations" eyebrow="Suprimentos · Compras" title="Proposta do fornecedor" description={`${company.name} · ${project?.name??context}`} actions={<Link className="elos-button" href="/suprimentos/orcamentos-materiais">Todas as cotações</Link>}>
+    <NativeDocumentSource supabase={supabase} companyId={companyId} proposalId={draft?.id}/>
+    {draftError?<p className="auth-message error">{draftError}</p>:draft&&canManage&&!structureError?<>
+      {Array.isArray(draft.preview.warnings)?<ul className="auth-message">{draft.preview.warnings.map((w,i)=><li key={i}>{String(w)}</li>)}</ul>:null}
+      <SupplierOfferForm key={draft.id} quotationId={String(draft.payload.quotationId??'')} supplier={{id:'',supplier_id:String(draft.payload.supplierId??''),supplier_name:String(draft.payload.supplierName??''),contact_name:null,contact_email:null,contact_phone:null,status:'invited',notes:null}} items={[]} native={{id:draft.id,payload:draft.payload,quotations:quotations.filter(q=>q.status==='collecting'),invites:invitesResult.data,quotationItems:itemsResult.data,offers:offersResult.data}}/>
+    </>:<p className="auth-message error">Não foi possível carregar os cadastros da cotação.</p>}
+  </AppShell>;
   return <AppShell activeGroup="procurement" activeItem="material-quotations" eyebrow="Suprimentos · Compras" title="Orçamentos de Materiais"
     description={`${company.name} · ${context} · solicitações aprovadas, propostas, custo posto na obra e fornecedores vencedores.`}
     actions={canManage&&projectId&&eligibleItems.length?<MaterialQuotationDialog canHistorical={historyResult.data===true} eligibleItems={eligibleItems} suppliers={suppliersResult.data} autoOpen={params.new==="1"}/>:undefined}>
