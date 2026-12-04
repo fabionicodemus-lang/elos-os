@@ -1,3 +1,5 @@
+import {NativeDocumentSource} from '@/components/native-document-source';
+import {loadNativeDraft} from '@/lib/elos-ia/native-draft';
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
@@ -62,10 +64,13 @@ function supplierName(supplier?: Supplier | null) { return supplier ? supplier.t
 function addDays(value: string, days: number) { const date = new Date(`${value.slice(0, 10)}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); }
 
 export default async function ContractMeasurementsPage({ searchParams }: {
-  searchParams: Promise<{ measurement?: string; q?: string; status?: string; new?: string; edit?: string; success?: string; error?: string }>;
+  searchParams: Promise<{ measurement?: string; proposta_ia?: string; q?: string; status?: string; new?: string; edit?: string; success?: string; error?: string }>;
 }) {
   const params = await searchParams;
-  const { supabase, company, companyId, projectId, roleKey } = await requireCompanyPermission("execution.measurements.view");
+  const { supabase, company, companyId, projectId:activeProjectId, roleKey } = await requireCompanyPermission("execution.measurements.view");
+  const {draft,error:draftError}=await loadNativeDraft(supabase,companyId,params.proposta_ia,"execution_contract_measurement");
+  if(draft?.status==="executed") params.measurement=String(draft.result?.measurement_id??"");
+  const projectId=draft?.project_id??activeProjectId;
   const privileged = roleKey === "owner" || roleKey === "admin";
   const permission = (key: string) => privileged ? Promise.resolve({ data: true, error: null }) : supabase.rpc("has_company_permission", { target_company_id: companyId, target_permission: key });
 
@@ -159,10 +164,12 @@ export default async function ContractMeasurementsPage({ searchParams }: {
   return <AppShell
     activeGroup="execution" activeItem="contract-measurements" eyebrow="Execução · Contratos" title="Medições dos Contratos"
     description={`${company.name} · ${context} · quantidades executadas, acumulados, retenções, aprovação técnica e atendimento financeiro.`}
-    actions={projectId ? <>{printSpec ? <ReportPrintButton fileName={printSpec.fileName} label={selected ? "Imprimir boletim / PDF" : "Imprimir relatório / PDF"} /> : null}{canManage ? <ContractMeasurementDialog contracts={dialogContracts} contractItems={contractItemsResult.data} autoOpen={params.new === "1"} /> : null}</> : undefined}
+    actions={projectId ? <>{printSpec ? <ReportPrintButton fileName={printSpec.fileName} label={selected ? "Imprimir boletim / PDF" : "Imprimir relatório / PDF"} /> : null}{canManage ? <ContractMeasurementDialog contracts={dialogContracts} contractItems={contractItemsResult.data} draft={draft?.status==="pending_review"?{id:draft.id,payload:draft.payload,sourceFile:String(draft.preview.sourceFile??"Documento")}:undefined} autoOpen={(draft?.status==="pending_review")||params.new === "1"} /> : null}</> : undefined}
   >
     {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
+    {draftError?<p className="auth-message error">{draftError}</p>:null}
+    <NativeDocumentSource supabase={supabase} companyId={companyId} proposalId={draft?.id}/>
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {structureError ? <div className="auth-message error workspace-message">A estrutura das medições ainda não está instalada. Execute a migration <strong>20260728_0039_execution_contract_measurements.sql</strong>.</div> : null}
     {!projectId ? <div className="measurement-empty">Selecione uma obra no topo.</div> : null}

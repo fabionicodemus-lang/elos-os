@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect,useRef,useState,type ChangeEvent,type KeyboardEvent } from "react";
+import { useRouter } from "next/navigation";
+import { automaticNativeForm } from "@/lib/elos-ia/native-form-routes.mjs";
 import { createClient } from "@/lib/supabase/client";
 import { ElosIaAnswer } from "./elos-ia-visuals";
 import { sanitizeElosIaVisuals, type ElosIaVisual } from "@/lib/elos-ia/visuals.mjs";
@@ -33,7 +35,8 @@ function restoreThreads(value:unknown,personas:ElosIaChatPersona[]):Record<strin
 }
 let counter=0;const nextId=()=>`m${Date.now()}-${++counter}`;
 
-export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabel,initialQuota,maxQuestionChars,companyId,userId,compact=false,pageContext=null,storageKey,onBusyChange}:{personas:ElosIaChatPersona[];defaultPersona:string;configured:boolean;activeProjectLabel:string|null;initialQuota:Quota;maxQuestionChars:number;companyId:string;userId:string;compact?:boolean;pageContext?:ElosIaPageContext|null;storageKey?:string;onBusyChange?:(busy:boolean)=>void}){
+export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabel,initialQuota,maxQuestionChars,companyId,userId,compact=false,pageContext=null,storageKey,onBusyChange,onNavigate}:{personas:ElosIaChatPersona[];defaultPersona:string;configured:boolean;activeProjectLabel:string|null;initialQuota:Quota;maxQuestionChars:number;companyId:string;userId:string;compact?:boolean;pageContext?:ElosIaPageContext|null;storageKey?:string;onBusyChange?:(busy:boolean)=>void;onNavigate?:()=>void}){
+  const router=useRouter();
   const [personaKey,setPersonaKey]=useState(personas.some((p)=>p.key===defaultPersona)?defaultPersona:personas[0]?.key??"");
   const [threads,setThreads]=useState<Record<string,ChatMessage[]>>({});
   const [storageReady,setStorageReady]=useState(!storageKey);
@@ -95,7 +98,15 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
       const response=await fetch("/api/elos-ia/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({persona:key,question,history,attachments,pageContext,feasibilityProposalId})});
       const payload=await response.json().catch(()=>null) as ChatResponse|null;if(payload?.quota)setQuota(payload.quota);
       if(!response.ok||!payload?.ok||typeof payload.text!=="string"){append(key,{id:nextId(),role:"assistant",error:true,content:payload?.error??"O Elos IA não conseguiu responder agora. Tente novamente."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
-      else append(key,{id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],reports:sanitizeReports(payload.reports),visuals:sanitizeElosIaVisuals(payload.visuals)});
+      else {
+        const answer:ChatMessage={id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],reports:sanitizeReports(payload.reports),visuals:sanitizeElosIaVisuals(payload.visuals)};
+        append(key,answer);
+        const destination=automaticNativeForm(payload.actions);
+        if(destination){
+          if(storageKey)try{sessionStorage.setItem(storageKey,JSON.stringify({personaKey,threads:{...threads,[key]:[...(threads[key]??[]),{id:nextId(),role:'user',content:question,attachments:selected.map(f=>f.name)},answer]}}));}catch{}
+          onNavigate?.();router.push(destination);
+        }
+      }
     }catch(error){append(key,{id:nextId(),role:"assistant",error:true,content:error instanceof Error?error.message:"Sem conexão com o Elos OS."});if(selected.length){setFiles(current=>current.length?current:selected);setDraft(current=>current||question);}}
     finally{setPendingPersona(null);onBusyChange?.(false);}
   }

@@ -150,6 +150,7 @@ export default async function SalesPage({
       description={`${company.name}${project ? ` · ${project.code ? `${project.code} · ` : ""}${project.name}` : " · todas as obras"}`}
       actions={
         <>
+          <Link prefetch={false} className="elos-button" href="/comercial/vendas/nova">Nova venda</Link>
           <Link prefetch={false} className="elos-button" href="/comercial/planos-de-pagamento">Planos de pagamento</Link>
           <Link prefetch={false} className="elos-button" href="/cadastros/clientes">Abrir clientes</Link>
         </>

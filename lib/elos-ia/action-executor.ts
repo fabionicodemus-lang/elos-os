@@ -28,7 +28,7 @@ async function officialDocumentExists(supabase:SupabaseClientLike,proposal:ElosI
   return true;
 }
 
-async function copyOfficialDocuments(supabase:SupabaseClientLike,proposal:ElosIaActionProposal,result:Record<string,unknown>){
+export async function copyOfficialDocuments(supabase:SupabaseClientLike,proposal:ElosIaActionProposal,result:Record<string,unknown>){
   const warnings:string[]=[];
   const attachments=await supabase.from("ai_action_attachments").select("id,storage_path,file_name,mime_type,file_size").eq("proposal_id",proposal.id).order("created_at");
   if(attachments.error){warnings.push("Não foi possível conferir o documento-fonte no histórico oficial.");return warnings;}
@@ -83,7 +83,7 @@ export async function loadElosIaActionProposal(supabase:SupabaseClientLike,compa
 export async function executeElosIaActionProposal(input:{supabase:SupabaseClientLike;companyId:string;proposalId:string}){
   const proposal=await loadElosIaActionProposal(input.supabase,input.companyId,input.proposalId);
   if(!proposal)throw new Error("A ação preparada não foi encontrada ou você não possui acesso.");
-  if(proposal.action_type==="commercial_feasibility_import")throw new Error("Abra a página de revisão do estudo para conferir os dados e confirmar o lançamento.");
+  if(["commercial_feasibility_import","execution_contract_measurement","commercial_sale_create"].includes(proposal.action_type))throw new Error("Abra o formulário do módulo para conferir os campos e salvar o cadastro.");
   const rpc=proposal.action_type==="execution_schedule_update"?"ai_execute_schedule_action_proposal":"ai_execute_action_proposal";
   const executed=await input.supabase.rpc(rpc,{p_proposal_id:proposal.id});
   if(executed.error)throw new Error(executed.error.message);

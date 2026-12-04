@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import {loadElosIaActionProposal,copyOfficialDocuments} from "@/lib/elos-ia/action-executor";
 import { requireCompanyPermission } from "@/lib/workspace";
 
 const PATH = "/execucao/medicoes-contratos";
@@ -26,28 +27,24 @@ function resultUrl(message: string, type: "success" | "error", measurement?: str
   return `${PATH}?${params.toString()}`;
 }
 
-export async function saveContractMeasurement(formData: FormData) {
-  const measurementId = optional(formData, "measurement_id");
-  const { supabase, companyId, projectId } = await requireCompanyPermission("execution.measurements.manage");
-  if (!projectId) redirect(resultUrl("Selecione uma obra antes de criar a medição.", "error"));
-  const { data, error } = await supabase.rpc("save_execution_contract_measurement", {
-    p_company_id: companyId,
-    p_project_id: projectId,
-    p_measurement_id: measurementId,
-    p_contract_id: optional(formData, "contract_id"),
-    p_period_start: optional(formData, "period_start"),
-    p_period_end: optional(formData, "period_end"),
-    p_tax_withholding: parseNumber(formData, "tax_withholding_amount"),
-    p_advance_deduction: parseNumber(formData, "advance_deduction_amount"),
-    p_other_discount: parseNumber(formData, "other_discount_amount"),
-    p_notes: optional(formData, "notes"),
-    p_contractor_notes: optional(formData, "contractor_notes"),
-    p_items: jsonArray(formData, "items_json"),
+export async function saveContractMeasurementForm(_state:{error:string|null},formData:FormData):Promise<{error:string|null}> {
+  const measurementId=optional(formData,"measurement_id"), proposalId=optional(formData,"proposal_id");
+  const {supabase,companyId,projectId:activeProjectId}=await requireCompanyPermission("execution.measurements.manage");
+  const proposal=proposalId?await loadElosIaActionProposal(supabase,companyId,proposalId):null;
+  if(proposalId&&(!proposal||proposal.action_type!=="execution_contract_measurement"||measurementId))return {error:"Documento preparado inválido."};
+  const projectId=proposal?.project_id??activeProjectId;
+  if(!projectId)return {error:"Selecione a obra."};
+  const reviewed={contractId:optional(formData,"contract_id"),periodStart:optional(formData,"period_start"),periodEnd:optional(formData,"period_end"),taxWithholding:parseNumber(formData,"tax_withholding_amount"),advanceDeduction:parseNumber(formData,"advance_deduction_amount"),otherDiscount:parseNumber(formData,"other_discount_amount"),notes:optional(formData,"notes"),contractorNotes:optional(formData,"contractor_notes"),items:jsonArray(formData,"items_json")};
+  const {data,error}=proposal?await supabase.rpc("ai_save_native_measurement",{p_company:companyId,p_proposal:proposal.id,p_reviewed:reviewed}):await supabase.rpc("save_execution_contract_measurement",{
+    p_company_id:companyId,p_project_id:projectId,p_measurement_id:measurementId,p_contract_id:reviewed.contractId,p_period_start:reviewed.periodStart,p_period_end:reviewed.periodEnd,p_tax_withholding:reviewed.taxWithholding,p_advance_deduction:reviewed.advanceDeduction,p_other_discount:reviewed.otherDiscount,p_notes:reviewed.notes,p_contractor_notes:reviewed.contractorNotes,p_items:reviewed.items,
   });
-  if (error || !data) redirect(resultUrl(error?.message ?? "Não foi possível salvar a medição.", "error", measurementId ?? undefined));
-  revalidatePath(PATH);
-  revalidatePath("/execucao/contratos-servicos");
-  redirect(resultUrl(measurementId ? "Medição atualizada." : "Medição criada em elaboração.", "success", String(data)));
+  if(error||!data)return {error:error?.message??"Não foi possível salvar a medição."};
+  const saved=proposal?data.measurement_id:String(data);
+  const warnings=proposal?await copyOfficialDocuments(supabase,proposal,data):[];
+  revalidatePath(PATH);revalidatePath("/execucao/contratos-servicos");revalidatePath("/elos-ia/acoes");
+  // The stored proposal keeps the project scope even if the header changed in another tab.
+  const target=proposal?`${PATH}?proposta_ia=${proposal.id}`:resultUrl(measurementId?"Medição atualizada.":"Medição criada em elaboração.","success",saved);
+  redirect(target+(warnings.length?`&error=${encodeURIComponent(warnings.join(" "))}`:""));
 }
 
 export async function submitContractMeasurement(formData: FormData) {

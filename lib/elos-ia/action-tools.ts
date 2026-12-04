@@ -1,9 +1,10 @@
+import {saleActionProperties,prepareSale} from './sale-action-tool';
 import { feasibilityActionProperties, prepareFeasibility } from "./feasibility-action-tool";
 import type { ElosIaPersonaKey } from "./personas";
 import type { ElosIaToolContext } from "./tools";
 import { allocateSharedAmount, buildMeasurementPreview, matchUniqueCandidate } from "./action-utils.mjs";
 
-export type ElosIaActionToolName = "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade";
+export type ElosIaActionToolName = "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda";
 export type ElosIaActionToolContext = ElosIaToolContext & {
   userId:string;
   turnId:string;
@@ -90,7 +91,7 @@ const QUOTE_ITEM_SCHEMA=strictObject({
 const MEASUREMENT_ITEM_SCHEMA=strictObject({
   servico:{type:"string",description:"Código ou descrição do serviço medido."},
   local:{type:["string","null"],description:"Pavimento/local quando necessário para diferenciar itens iguais."},
-  quantidade:{type:"number",description:"Quantidade executada nesta medição, não o acumulado."},
+  quantidade:{type:["number","null"],description:"Quantidade executada nesta medição, não o acumulado; null se ausente."},
   observacoes:{type:["string","null"]},
 });
 
@@ -179,64 +180,38 @@ async function prepareSupplierQuote(context:ElosIaActionToolContext,args:ToolArg
 }
 
 async function prepareContractMeasurement(context:ElosIaActionToolContext,args:ToolArgs):Promise<ToolResult>{
-  const project=resolveProject(context,args.obra);
-  const contractsResult=await context.supabase.from("execution_service_contracts")
-    .select("id,contract_number,title,supplier_id,status,start_date,end_date,current_value,measured_value,retention_percent,guarantee_percent")
-    .eq("company_id",context.companyId).eq("project_id",project.id).in("status",["active","suspended"]).order("contract_number");
-  if(contractsResult.error)throw new ActionToolError(contractsResult.error.message);
-  const contracts=(contractsResult.data??[]) as ContractRow[];
-  const requested=text(args.contrato);
-  let contract:ContractRow|null=null;
-  if(!requested&&contracts.length===1)contract=contracts[0];
-  else{
-    const match=matchUniqueCandidate(requested,contracts,(row)=>[row.contract_number,row.title,`${row.contract_number} ${row.title}`]);
-    contract=match.match;
-    if(!contract)throw new ActionToolError(match.reason==="ambiguous"?`Mais de um contrato combina com "${requested}".`:`Não encontrei contrato ativo/suspenso que combine com "${requested}".`);
-  }
-  const periodStart=date(args.inicio_periodo); const periodEnd=date(args.fim_periodo);
-  if(!periodStart||!periodEnd)throw new ActionToolError("Informe o período da medição com data inicial e final.");
-  if(periodEnd<periodStart)throw new ActionToolError("A data final da medição não pode ser anterior à inicial.");
-  if(periodStart<contract.start_date||periodEnd>contract.end_date)throw new ActionToolError(`O período precisa estar dentro da vigência do contrato (${contract.start_date} a ${contract.end_date}).`);
-
-  const [itemsResult,supplierResult]=await Promise.all([
-    context.supabase.from("execution_service_contract_items").select("id,service_code,service_name,location_name,unit_snapshot,contracted_quantity,measured_quantity,unit_price").eq("contract_id",contract.id).order("sort_order"),
-    context.supabase.from("suppliers").select("id,legal_name,trade_name").eq("id",contract.supplier_id).maybeSingle(),
-  ]);
-  if(itemsResult.error)throw new ActionToolError(itemsResult.error.message);
-  const contractItems=(itemsResult.data??[]) as ContractItem[];
-  const extracted=Array.isArray(args.itens)?args.itens as Array<Record<string,unknown>>:[];
-  if(!extracted.length)throw new ActionToolError("Não encontrei serviços com quantidade executada para montar a medição.");
-  const seen=new Set<string>();
-  const selected=extracted.map((raw)=>{
-    const service=text(raw.servico); const location=text(raw.local);
-    const requestedKey=location?`${service} ${location}`:service;
-    const match=matchUniqueCandidate(requestedKey,contractItems,(row)=>location
-      ? [`${row.service_code} ${row.location_name??""}`,`${row.service_name} ${row.location_name??""}`,`${row.service_code} ${row.service_name} ${row.location_name??""}`]
-      : [row.service_code,row.service_name,`${row.service_code} ${row.service_name}`]);
-    if(!match.match)throw new ActionToolError(match.reason==="ambiguous"?`O serviço "${service}" existe em mais de um local. Informe o pavimento/local.`:`O serviço "${service}" não pertence ao contrato selecionado.`);
-    const item=match.match;
-    if(seen.has(item.id))throw new ActionToolError(`O serviço ${item.service_code}${item.location_name?` · ${item.location_name}`:""} apareceu mais de uma vez. Consolide a quantidade desta medição.`);
-    seen.add(item.id);
-    const quantity=num(raw.quantidade);
-    if(quantity<=0)throw new ActionToolError(`A quantidade medida de ${item.service_code} precisa ser maior que zero.`);
-    return {...item,current_quantity:quantity,notes:nullableText(raw.observacoes)};
-  });
-  const tax=Math.max(0,num(args.retencao_impostos));
-  const advance=Math.max(0,num(args.desconto_adiantamento));
-  const other=Math.max(0,num(args.outros_descontos));
-  const calculated=buildMeasurementPreview({contract,items:selected,taxWithholding:tax,advanceDeduction:advance,otherDiscount:other});
-  if(calculated.net<0)throw new ActionToolError("As retenções e descontos informados superam o valor bruto medido.");
-  const sourceFile=resolveSourceFile(context,args.arquivo_origem);
-  const supplier=supplierResult.data as {legal_name:string;trade_name:string|null}|null;
-  const rpcItems=selected.map((item)=>({contract_item_id:item.id,current_quantity:item.current_quantity,notes:item.notes}));
-  const payload={contractId:contract.id,periodStart,periodEnd,taxWithholding:tax,advanceDeduction:advance,otherDiscount:other,notes:nullableText(args.observacoes),contractorNotes:nullableText(args.observacoes_empreiteiro),items:rpcItems,overContractConfirmed:false};
-  const previewItems=calculated.rows.map((row)=>({id:row.id,code:row.service_code,name:row.service_name,location:row.location_name,unit:row.unit_snapshot,contractedQuantity:row.contractedQuantity,previousQuantity:row.previousQuantity,currentQuantity:row.currentQuantity,accumulatedQuantity:row.accumulatedQuantity,unitPrice:row.unitPrice,currentAmount:row.currentAmount,overContract:row.overContract}));
-  const preview={kind:"execution_contract_measurement",blocked:calculated.overContract,blockReason:calculated.overContract?"A medição ultrapassa quantidade de item ou valor vigente do contrato. A Elos IA não confirma estouro automaticamente.":null,project:{id:project.id,label:projectLabel(project)},contract:{id:contract.id,number:contract.contract_number,title:contract.title,supplier:supplier?.trade_name||supplier?.legal_name||null,currentValue:num(contract.current_value),measuredValue:num(contract.measured_value),retentionPercent:num(contract.retention_percent),guaranteePercent:num(contract.guarantee_percent)},sourceFile,periodStart,periodEnd,items:previewItems,gross:calculated.gross,contractualRetention:calculated.contractualRetention,guaranteeRetention:calculated.guaranteeRetention,taxWithholding:tax,advanceDeduction:advance,otherDiscount:other,totalDeductions:calculated.deductions,net:calculated.net};
-  const proposal=await createProposal(context,{projectId:project.id,actionType:"execution_contract_measurement",title:`Medição · ${contract.contract_number}`,summary:`${periodStart} a ${periodEnd} · bruto ${calculated.gross.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})} · líquido ${calculated.net.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}`,payload,preview,sourceFile});
-  return {acao_preparada:true,action_id:proposal.id,titulo:proposal.title,resumo:proposal.summary,bloqueada:calculated.overContract,motivo_bloqueio:preview.blockReason,arquivo_origem:sourceFile,aviso:proposal.attachmentWarning??null,instrucao:calculated.overContract?"Avise que a medição foi preparada para conferência, mas não poderá ser lançada pela IA porque ultrapassa o contrato. O estouro exige tratamento explícito no fluxo de medição/aditivo.":"Mostre ao usuário que a medição em rascunho foi preparada e precisa ser revisada no cartão antes do lançamento."};
+ const project=resolveProject(context,args.obra);
+ const contractsResult=await context.supabase.from("execution_service_contracts").select("id,contract_number,title,supplier_id,status,start_date,end_date,current_value,measured_value,retention_percent,guarantee_percent").eq("company_id",context.companyId).eq("project_id",project.id).in("status",["active","suspended"]).order("contract_number");
+ if(contractsResult.error)throw new ActionToolError(contractsResult.error.message);
+ const contracts=(contractsResult.data??[]) as ContractRow[],requested=text(args.contrato);
+ const contract=!requested&&contracts.length===1?contracts[0]:matchUniqueCandidate(requested,contracts,row=>[row.contract_number,row.title,`${row.contract_number} ${row.title}`]).match;
+ const warnings:string[]=[];
+ if(!contract)warnings.push(`Selecione o contrato correspondente a ${requested||'este documento'}.`);
+ const periodStart=date(args.inicio_periodo),periodEnd=date(args.fim_periodo);
+ if(!periodStart||!periodEnd)warnings.push('Complete o período da medição.');
+ const itemsResult=contract?await context.supabase.from("execution_service_contract_items").select("id,service_code,service_name,location_name,unit_snapshot,contracted_quantity,measured_quantity,unit_price").eq("company_id",context.companyId).eq("project_id",project.id).eq("contract_id",contract.id).order("sort_order"):{data:[],error:null};
+ if(itemsResult.error)throw new ActionToolError(itemsResult.error.message);
+ const contractItems=(itemsResult.data??[]) as ContractItem[],extracted=Array.isArray(args.itens)?args.itens as Array<Record<string,unknown>>:[];
+ const allExtractedItems=extracted.map(raw=>({service:text(raw.servico),location:text(raw.local),current_quantity:raw.quantidade==null?null:num(raw.quantidade),notes:nullableText(raw.observacoes)}));
+ const selected:Array<ContractItem&{current_quantity:number;notes:string|null}>=[],unmappedItems:typeof allExtractedItems=[];const seen=new Set<string>();
+ for(const raw of allExtractedItems){
+  const key=raw.location?`${raw.service} ${raw.location}`:raw.service;
+  const found=matchUniqueCandidate(key,contractItems,row=>raw.location?[`${row.service_code} ${row.location_name??''}`,`${row.service_name} ${row.location_name??''}`,`${row.service_code} ${row.service_name} ${row.location_name??''}`]:[row.service_code,row.service_name,`${row.service_code} ${row.service_name}`]).match;
+  if(!found||seen.has(found.id)||raw.current_quantity==null||raw.current_quantity<=0){unmappedItems.push(raw);continue;}
+  seen.add(found.id);selected.push({...found,current_quantity:raw.current_quantity,notes:raw.notes});
+ }
+ if(unmappedItems.length)warnings.push(`${unmappedItems.length} serviço(s) precisam ser vinculados ou conferidos no formulário.`);
+ const tax=num(args.retencao_impostos),advance=num(args.desconto_adiantamento),other=num(args.outros_descontos);
+ const calculated=buildMeasurementPreview({contract:contract??{current_value:0,measured_value:0,retention_percent:0,guarantee_percent:0},items:selected,taxWithholding:tax,advanceDeduction:advance,otherDiscount:other});
+ const sourceFile=resolveSourceFile(context,args.arquivo_origem);
+ const payload={contractId:contract?.id??null,periodStart,periodEnd,taxWithholding:tax,advanceDeduction:advance,otherDiscount:other,notes:nullableText(args.observacoes),contractorNotes:nullableText(args.observacoes_empreiteiro),items:selected.map(item=>({contract_item_id:item.id,current_quantity:item.current_quantity,notes:item.notes})),allExtractedItems,unmappedItems,overContractConfirmed:false};
+ const preview={kind:'execution_contract_measurement',project:{id:project.id,label:projectLabel(project)},contract:{id:contract?.id,number:contract?.contract_number??requested,title:contract?.title??'Conferir contrato'},sourceFile,periodStart,periodEnd,items:calculated.rows.map(r=>({id:r.id,code:r.service_code,name:r.service_name,previousQuantity:r.previousQuantity,currentQuantity:r.currentQuantity,accumulatedQuantity:r.accumulatedQuantity,contractedQuantity:r.contractedQuantity,currentAmount:r.currentAmount,unit:r.unit_snapshot})),gross:calculated.gross,net:calculated.net,warnings};
+ const proposal=await createProposal(context,{projectId:project.id,actionType:'execution_contract_measurement',title:`Medição · ${contract?.contract_number??requested??project.name}`,summary:`${extracted.length} serviços extraídos. Revise o período, vínculo e quantidades no formulário.`,payload,preview,sourceFile});
+ return {acao_preparada:true,action_id:proposal.id,pagina_revisao:`/execucao/medicoes-contratos?proposta_ia=${proposal.id}`,avisos:warnings,instrucao:'O formulário normal de medição será aberto com os dados extraídos. Campos ausentes e serviços sem vínculo devem ser completados ali, antes de salvar. Nenhuma medição foi lançada ou aprovada.'};
 }
 
 const ACTIONS:ActionDefinition[]=[
+ {name:"preparar_venda",label:"Preparar venda",permissions:["sales.manage","receivables.manage"],description:"Extrai contrato de venda e abre o formulário normal de Nova venda para revisão humana. Preencha compradores, todas as unidades, condições, correção, juros e cada parcela. Não grava a venda nem emite boletos. Dados ausentes ficam null. Use quando pedirem importar/cadastrar contrato de venda.",properties:saleActionProperties,run:prepareSale},
   {name:"preparar_estudo_viabilidade",label:"Preparar estudo de viabilidade",permissions:["commercial.incorporation.manage"],description:"Lê estudo de viabilidade anexado ou descrito e prepara uma página editável para confirmação humana. Use sempre que pedirem importar/lançar viabilidade. Não exige baseline aprovado, orçamento, preços ou unidades cadastradas. Extraia fatos do documento; campos ausentes ficam null, divergências viram avisos. Não aprova o estudo, não cria empreendimento nem substitui baseline.",properties:feasibilityActionProperties,run:prepareFeasibility},
   {
     name:"preparar_cotacao_fornecedor",label:"Preparar proposta de fornecedor",permissions:["procurement.quotations.manage"],
@@ -250,7 +225,7 @@ const ACTIONS:ActionDefinition[]=[
     name:"preparar_medicao_contrato",label:"Preparar medição de contrato",permissions:["execution.measurements.manage"],
     description:"Prepara, mas NÃO lança/submete/aprova ainda, uma medição de contrato de serviço a partir de planilha, PDF, foto ou texto. Quantidades são sempre desta medição, não acumuladas. Nunca confirme automaticamente estouro do contrato.",
     properties:{
-      obra:{...nullableString,description:"Nome/código da obra; null usa a obra ativa."},contrato:{...nullableString,description:"Número ou título do contrato; null apenas se houver um único contrato ativo/suspenso."},arquivo_origem:{...nullableString,description:"Nome exato do arquivo usado; null se a origem for somente texto."},inicio_periodo:{type:"string",description:"Data inicial AAAA-MM-DD."},fim_periodo:{type:"string",description:"Data final AAAA-MM-DD."},retencao_impostos:{...nullableNumber,description:"Valor monetário de retenção tributária adicional; null se não informado."},desconto_adiantamento:{...nullableNumber},outros_descontos:{...nullableNumber},observacoes:{...nullableString},observacoes_empreiteiro:{...nullableString},itens:{type:"array",items:MEASUREMENT_ITEM_SCHEMA,minItems:1},
+      obra:{...nullableString,description:"Nome/código da obra; null usa a obra ativa."},contrato:{...nullableString,description:"Número ou título do contrato; null apenas se houver um único contrato ativo/suspenso."},arquivo_origem:{...nullableString,description:"Nome exato do arquivo usado; null se a origem for somente texto."},inicio_periodo:{type:["string","null"],description:"Data inicial AAAA-MM-DD."},fim_periodo:{type:["string","null"],description:"Data final AAAA-MM-DD."},retencao_impostos:{...nullableNumber,description:"Valor monetário de retenção tributária adicional; null se não informado."},desconto_adiantamento:{...nullableNumber},outros_descontos:{...nullableNumber},observacoes:{...nullableString},observacoes_empreiteiro:{...nullableString},itens:{type:"array",items:MEASUREMENT_ITEM_SCHEMA,minItems:1},
     },run:prepareContractMeasurement,
   },
 ];
@@ -258,8 +233,8 @@ const BY_NAME=new Map(ACTIONS.map((tool)=>[tool.name,tool]));
 
 export function elosIaActionToolsForPersona(persona:ElosIaPersonaKey):ElosIaActionToolName[]{
   if(persona==="clientes")return [];
-  if(persona==="financeiro")return ["preparar_cotacao_fornecedor","preparar_estudo_viabilidade"];
-  return ["preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade"];
+  if(persona==="financeiro")return ["preparar_cotacao_fornecedor","preparar_estudo_viabilidade","preparar_venda"];
+  return ["preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade","preparar_venda"];
 }
 export function elosIaActionToolLabel(name:string){return BY_NAME.get(name as ElosIaActionToolName)?.label??name;}
 export function elosIaActionToolPermissions(name:ElosIaActionToolName){return BY_NAME.get(name)?.permissions??[];}
