@@ -5,6 +5,10 @@ import { loadProjectForecast } from "@/lib/forecast/server";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { buildLiveCurves, calculateCurveDeviations, type CurveRow } from "./curve-calculations.mjs";
 import { buildSafeMonthWindow } from "./month-window.mjs";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildCurvesSpec } from "@/lib/reports/builders/curves.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
 
 function todayIso() {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -149,6 +153,13 @@ export default async function EngineeringCurvesPage({
   const contextLabel = project
     ? `${project.code ? `${project.code} · ` : ""}${project.name}`
     : "Selecione uma obra";
+  const printSpec = projectId && baseline && activities.length ? buildCurvesSpec({
+    scopeLabel: contextLabel, today: asOfDate, baselineLabel: `${baseline.code} · ${baseline.version} · ${baseline.name}`,
+    period: `${dateBR(startDate)} — ${dateBR(finishDate)}`, budgetTotal, coverage, finalForecast: finalCurrentForecast, forecastDeviation,
+    committed: Number(forecast?.totals.committed ?? 0), committedPayable: Number(forecast?.totals.committedPayable ?? 0),
+    deviations, rows, months: forecastByKey, currentKey: asOfDate.slice(0, 7),
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, asOfDate) : null;
 
   return (
     <AppShell
@@ -159,12 +170,14 @@ export default async function EngineeringCurvesPage({
       description={`${company.name} · ${contextLabel} · previsão financeira unificada.`}
       actions={
         <>
+          <ReportPrintButton fileName={printSpec?.fileName ?? "Avanço físico e financeiro"} disabled={!printSpec} />
           <Link prefetch={false} className="elos-button" href={baseline ? `/engenharia/cronograma?baseline=${baseline.id}` : "/engenharia/cronograma"}>Voltar ao cronograma</Link>
           <Link prefetch={false} className="elos-button" href="/engenharia/previsao-financeira">Previsão por serviço</Link>
           <Link prefetch={false} className="elos-button elos-button-primary" href="/engenharia/contratos">Contratos</Link>
         </>
       }
     >
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
       {context.errors.length ? (
         <div className="auth-message error workspace-message">
           Não foi possível carregar toda a base: {context.errors.join(" · ")}

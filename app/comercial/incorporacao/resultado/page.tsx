@@ -8,6 +8,10 @@ import { applyFeasibilityDevelopmentBudget, updateDevelopmentBudget } from "./ac
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
 import "./result.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildDevelopmentResultSpec } from "@/lib/reports/builders/development-result.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
 
 type Project = {
   id:string; name:string; code:string|null; status:string; total_units:number|null; built_area_m2:number|null;
@@ -157,15 +161,30 @@ export default async function DevelopmentResultPage({ searchParams }: { searchPa
     { label:"Lucro", baseline:result.baseline.profit, current:result.result.projectedProfit, delta:result.result.profitDeviation, good:true, strong:true },
   ];
 
+  const centerProjection = (row: (typeof developmentCosts.rows)[number]) => row.category === "cancellations" ? row.appropriated
+    : row.category === "commission" ? result.cost.projectedCommission
+    : row.category === "taxes" ? result.cost.projectedTaxes
+    : Math.max(row.budget, row.appropriated);
+  const reportScope = project ? [project.code, project.name].filter(Boolean).join(" · ") : "Empreendimento";
+  const printSpec = buildDevelopmentResultSpec({
+    project, scopeLabel: reportScope, today: asOfDate, result, rows: resultRows, hasBaseline: Boolean(profile), costDeviation, costDeviationPct,
+    centers: developmentCosts.rows.map((row) => ({ ...row, projected: centerProjection(row) })), centersTotals: developmentCosts.totals,
+    centersProjectedTotal: result.cost.developmentCentersProjected + result.cost.projectedCommission + result.cost.projectedTaxes + result.cost.projectedCancellations,
+    rates: result.rates, taxRegime: study?.tax_regime, warnings: result.warnings,
+  });
+  const printBranding = await loadReportBranding(supabase, companyId, company.name, projectId, asOfDate);
+
   return <AppShell activeGroup="commercial" activeItem="incorporation" eyebrow="Comercial · Incorporação · Resultado"
     title={`Resultado · ${project?.name ?? "Empreendimento"}`}
     description={`${company.name} · baseline aprovado versus vendas, caixa e custo projetado em ${dateBR(asOfDate)}.`}
     actions={<>
+      <ReportPrintButton fileName={printSpec.fileName} />
       {profile?.baseline_study_id ? <Link className="elos-button" prefetch={false} href={`/comercial/incorporacao/viabilidade/${profile.baseline_study_id}`}>Abrir baseline</Link> : null}
       <Link className="elos-button" prefetch={false} href="/engenharia/previsao-financeira">Previsão da obra</Link>
       <Link className="elos-button" prefetch={false} href="/comercial/incorporacao">Carteira</Link>
     </>}>
 
+    <ReportDocument spec={printSpec} branding={printBranding} />
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {sourceErrors.length ? <div className="auth-message error workspace-message">Parte das fontes não pôde ser lida: {sourceErrors[0]}</div> : null}

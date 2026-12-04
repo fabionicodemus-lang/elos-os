@@ -1,0 +1,7 @@
+import type { ReportSpec } from '../spec.mjs';
+type MoneyValue = number | string | null;
+export type DelinquencyInstallment = { id: string; project_name: string | null; project_code: string | null; unit_code: string | null; sale_number: string | null; category: string; description: string; sequence_number: number; sequence_total: number; due_date: string; adjusted_amount: MoneyValue; paid_amount: MoneyValue; balance: MoneyValue; is_overdue: boolean; days_overdue: number };
+export type DelinquencyClientReport = { client_id: string; client_name: string; open_amount: MoneyValue; overdue_amount: MoneyValue; open_installments: number; overdue_installments: number; installments: DelinquencyInstallment[] };
+export type DelinquencyOverview = { as_of_date: string; open_amount: MoneyValue; open_installments: number; overdue_amount: MoneyValue; overdue_installments: number; debtor_count: number; aging_1_30: MoneyValue; aging_31_60: MoneyValue; aging_61_90: MoneyValue; aging_91_plus: MoneyValue;
+  debtors: { client_id: string; client_name: string; tax_id: string | null; projects: string | null; overdue_amount: MoneyValue; open_amount: MoneyValue; overdue_installments: number; open_installments: number; oldest_due_date: string | null; max_days_overdue: number }[] };
+export function buildDelinquencySpec(input: { scopeLabel: string; today: string; overview: DelinquencyOverview; installmentsByClient: Map<string, DelinquencyClientReport>; client?: string | null; search?: string; notes?: string[] }): ReportSpec;

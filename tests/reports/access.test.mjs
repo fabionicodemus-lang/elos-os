@@ -8,6 +8,7 @@ import * as catalog from '../../lib/reports/catalog.mjs';
 import * as financial from '../../lib/reports/financial.mjs';
 import * as renderer from '../../lib/reports/pdf.mjs';
 import * as logo from '../../lib/branding/logo.mjs';
+import * as format from '../../lib/reports/format.mjs';
 const require=createRequire(import.meta.url);
 const company='11111111-1111-4111-8111-111111111111',user='22222222-2222-4222-8222-222222222222',project='33333333-3333-4333-8333-333333333333';
 function load(path,mocks){
@@ -42,11 +43,11 @@ test('download rechecks login, company, owner, financial permissions and actual 
  const path=`${company}/${user}/44444444-4444-4444-8444-444444444444/report-recebimentos-${project}.pdf`;
  for(const scenario of ['ok','logout','company','owner','permission','project','missing','traversal']){
   let downloaded=false;
-  const access={allowed:true,can:()=>scenario!=='permission',workspace:{companyId:scenario==='company'?project:company,userId:scenario==='owner'?project:user,supabase:{from(){const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:scenario==='project'?null:{id:project},error:null})};return q;},storage:{from:()=>({download:async()=>{downloaded=true;return {data:scenario==='missing'?null:new Blob(['%PDF-1.7']),error:scenario==='missing'?{}:null};}})}}}};
-  const route=load('../../app/api/elos-ia/reports/route.ts',{'next/server':{NextResponse:{json:(body,init)=>new Response(JSON.stringify(body),init)}},'@/lib/supabase/server':{createClient:async()=>({auth:{getClaims:async()=>({data:{claims:{sub:scenario==='logout'?null:user}},error:null})}})},'@/lib/elos-ia/server':{resolveElosIaAccess:async()=>access},'@/lib/reports/catalog.mjs':catalog});
+  const access={allowed:true,can:()=>scenario!=='permission',workspace:{companyId:scenario==='company'?project:company,userId:scenario==='owner'?project:user,supabase:{from(){const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:scenario==='project'?null:{id:project,name:'Obra Ação'},error:null})};return q;},storage:{from:()=>({download:async()=>{downloaded=true;return {data:scenario==='missing'?null:new Blob(['%PDF-1.7']),error:scenario==='missing'?{}:null};}})}}}};
+  const route=load('../../app/api/elos-ia/reports/route.ts',{'next/server':{NextResponse:{json:(body,init)=>new Response(JSON.stringify(body),init)}},'@/lib/supabase/server':{createClient:async()=>({auth:{getClaims:async()=>({data:{claims:{sub:scenario==='logout'?null:user}},error:null})}})},'@/lib/elos-ia/server':{resolveElosIaAccess:async()=>access},'@/lib/reports/catalog.mjs':catalog,'@/lib/reports/format.mjs':format});
   const response=await route.GET({nextUrl:new URL('https://elos.test/api/elos-ia/reports?'+new URLSearchParams({path:scenario==='traversal'?'../'+path:path,download:'1'}))});
   assert.equal(response.status,scenario==='ok'?200:scenario==='logout'?401:scenario==='traversal'?400:scenario==='missing'?404:403,scenario);
   assert.equal(downloaded,['ok','missing'].includes(scenario));assert.match(response.headers.get('cache-control'),/no-store/);
-  if(scenario==='ok'){assert.equal(response.headers.get('content-type'),'application/pdf');assert.match(response.headers.get('content-disposition'),/attachment/);}
+  if(scenario==='ok'){assert.equal(response.headers.get('content-type'),'application/pdf');assert.match(response.headers.get('content-disposition'),/attachment/);assert.match(response.headers.get('content-disposition'),/filename="Relatorio de recebimentos - Obra Acao - \d{4}-\d{2}-\d{2}\.pdf"; filename\*=UTF-8''Relat%C3%B3rio%20de%20recebimentos%20-%20Obra%20A%C3%A7%C3%A3o/);}
  }
 });

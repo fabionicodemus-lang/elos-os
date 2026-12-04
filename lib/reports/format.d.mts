@@ -1,0 +1,11 @@
+export function money(value: number | string | null | undefined): string;
+export function compactMoney(value: number | null | undefined): string;
+export function number(value: number | null | undefined, digits?: number): string;
+export function percent(value: number | null | undefined, digits?: number): string;
+export function dateBR(value: string | null | undefined): string;
+export function monthYear(value: string | null | undefined): string;
+export function monthShort(value: string | null | undefined): string;
+export function plural(count: number, one: string, many: string): string;
+export function formatTaxId(value: string | null | undefined): string;
+export function reportFileName(...parts: (string | number | null | undefined | (string | number | null | undefined)[])[]): string;
+export function todayInBrazil(date?: Date): string;

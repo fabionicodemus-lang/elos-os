@@ -7,6 +7,10 @@ import { DateRangeFilter } from "@/components/date-range-filter";
 import { dateRangePresetLabels, resolveDateRange } from "@/lib/date-range";
 import { loadProjectForecast } from "@/lib/forecast/server";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildCashflowSpec } from "@/lib/reports/builders/cashflow.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
 
 type Supplier = { id: string; legal_name: string; trade_name: string | null };
 type Client = { id: string; name: string };
@@ -189,6 +193,21 @@ export default async function CashFlowPage({
   const displayedTo = dateRange.preset === "all" ? availableTo : dateTo;
   const periodDescription = displayedFrom || displayedTo ? displayedFrom && displayedTo ? `${dateBR(displayedFrom)} a ${dateBR(displayedTo)}` : displayedFrom ? `a partir de ${dateBR(displayedFrom)}` : `até ${dateBR(displayedTo)}` : "sem lançamentos";
   const periodHeading = dateRange.preset === "all" ? "Todo o período da obra" : dateRangePresetLabels[dateRange.preset];
+  const reportToday = todayIso();
+  const reportScope = project ? [project.code, project.name].filter(Boolean).join(" · ") : "Todas as obras";
+  const groupingLabels = { month: "Visão mensal", quarter: "Visão trimestral", year: "Visão anual" } as const;
+  const printSpec = buildCashflowSpec({
+    scopeLabel: reportScope, periodLabel: `${periodHeading} (${periodDescription})`, groupingLabel: groupingLabels[grouping], today: reportToday,
+    entriesCount: entries.length,
+    filtersLabel: [direction === "in" ? "somente entradas" : direction === "out" ? "somente saídas" : "", situation === "realized" ? "somente realizado" : situation === "forecast" ? "somente previsto" : "", queryText ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
+    totals: { received, toReceive, realizedOut, toPay, engineeringProjected, currentBalance, projectedBalance, completeProjectedBalance },
+    buckets,
+    notes: [
+      ...(incompleteHistoryCount > 0 ? [`Histórico por data pendente em ${incompleteHistoryCount} título(s): os totais realizados estão incompletos.`] : []),
+      ...(!projectId ? ["Projeção da Engenharia não incluída na visão consolidada (selecione uma obra)."] : forecastContext?.errors.length ? [`Projeção da Engenharia incompleta: ${forecastContext.errors.join(" · ")}`] : []),
+    ],
+  });
+  const printBranding = await loadReportBranding(supabase, companyId, company.name, projectId, reportToday);
 
   return (
     <AppShell
@@ -198,8 +217,9 @@ export default async function CashFlowPage({
       eyebrow="Financeiro · Gestão"
       title="Fluxo de Caixa"
       description={`${company.name} · ${context} · previsto, realizado e projeção completa de ${periodDescription}.`}
-      actions={<><Link prefetch={false} className="elos-button" href="/financeiro/contas-a-pagar">Contas a Pagar</Link><Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link><Link prefetch={false} className="elos-button elos-button-primary" href="/engenharia/previsao-financeira">Previsão por serviço</Link></>}
+      actions={<><ReportPrintButton fileName={printSpec.fileName} /><Link prefetch={false} className="elos-button" href="/financeiro/contas-a-pagar">Contas a Pagar</Link><Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link><Link prefetch={false} className="elos-button elos-button-primary" href="/engenharia/previsao-financeira">Previsão por serviço</Link></>}
     >
+      <ReportDocument spec={printSpec} branding={printBranding} />
       {incompleteHistoryCount > 0 ? <div className="auth-message error workspace-message">Histórico por data pendente em {incompleteHistoryCount} título(s). Os totais realizados estão incompletos.</div> : null}
       {payablesResult.error || receivablesResult.error ? <div className="auth-message error workspace-message">Não foi possível consolidar o fluxo de caixa.</div> : null}
       {forecastContext?.errors.length ? <div className="auth-message error workspace-message">A projeção da Engenharia está incompleta: {forecastContext.errors.join(" · ")}</div> : null}

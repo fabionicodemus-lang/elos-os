@@ -7,6 +7,14 @@ import { cancelPayable, markPayablePaid } from "./actions";
 import { PayableCreateForm } from "./payable-create-form";
 import { resolveDateRange } from "@/lib/date-range";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { ReportAutoPrint } from "@/components/report/report-auto-print";
+import { buildLedgerSpec } from "@/lib/reports/builders/ledger.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { isPrintMode, reportHref } from "@/lib/reports/print-url.mjs";
+import { dateBR as reportDate, reportFileName, todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Supplier = {
   id: string;
@@ -84,9 +92,11 @@ export default async function PayablesPage({
     page?: string;
     error?: string;
     success?: string;
+    imprimir?: string;
   }>;
 }) {
   const params = await searchParams;
+  const printMode = isPrintMode(params);
   const { supabase, company, companyId, projectId, roleKey } = await requireCompanyPermission("payables.view");
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const fromRow = (page - 1) * PAGE_SIZE;
@@ -110,12 +120,13 @@ export default async function PayablesPage({
     .order("legal_name")
     .limit(1200);
 
+  const filteredQuery = (count: boolean) => {
   let listQuery = supabase
     .from("payables")
-    .select("id, document, due_date, amount, adjusted_amount, status, installment_label, notes, paid_at, paid_amount, paid_account_name, source_system, source_category, beneficiary_name, beneficiary_tax_id, suppliers(id, legal_name, trade_name, tax_id)", { count: "exact" })
+    .select("id, document, due_date, amount, adjusted_amount, status, installment_label, notes, paid_at, paid_amount, paid_account_name, source_system, source_category, beneficiary_name, beneficiary_tax_id, suppliers(id, legal_name, trade_name, tax_id)", count ? { count: "exact" } : undefined)
     .eq("company_id", companyId)
     .order("due_date", { ascending: false })
-    .range(fromRow, toRow);
+    .order("id");
 
   if (projectId) listQuery = listQuery.eq("project_id", projectId);
   if (status) listQuery = listQuery.eq("status", status);
@@ -130,14 +141,17 @@ export default async function PayablesPage({
     const safe = queryText.replace(/[,%()]/g, " ").trim();
     listQuery = listQuery.or(`document.ilike.%${safe}%,notes.ilike.%${safe}%,installment_label.ilike.%${safe}%,beneficiary_name.ilike.%${safe}%,beneficiary_tax_id.ilike.%${safe}%`);
   }
-
-  const [projectResult, suppliersResult, listResult, summaryResult, manageResult, paymentAccountsResult] = await Promise.all([
+  return listQuery;
+  };
+  const listQuery = filteredQuery(true).range(fromRow, toRow);
+  const [projectResult, suppliersResult, listResult, summaryResult, manageResult, paymentAccountsResult, printRowsResult] = await Promise.all([
     projectQuery,
     suppliersQuery,
     listQuery,
     supabase.rpc("payables_summary", { p_company_id: companyId, p_project_id: projectId }),
     supabase.rpc("has_company_permission", { target_company_id: companyId, target_permission: "payables.manage" }),
     supabase.from("finance_bank_accounts").select("id,label").eq("company_id",companyId).eq("status","active").order("label").limit(500),
+    printMode ? loadCompleteFinanceRows(filteredQuery(false)).catch((error: Error) => ({ data: null, error })) : Promise.resolve(null),
   ]);
 
   const schemaMissing = listResult.error?.code === "42P01" || listResult.error?.message.includes("payables");
@@ -158,6 +172,33 @@ export default async function PayablesPage({
   const project = projectResult.data;
   const today = new Date().toISOString().slice(0, 10);
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Todas as obras";
+  const reportToday = todayInBrazil();
+  const scopeLabel = project ? [project.code, project.name].filter(Boolean).join(" · ") : "Todas as obras";
+  const statusLabels: Record<string, string> = { open: "em aberto", paid: "pagas", cancelled: "canceladas" };
+  const selectedSupplier = suppliers.find((item) => item.id === supplierId);
+  const filtersLabel = [
+    status ? `situação: ${statusLabels[status]}` : "",
+    selectedSupplier ? `fornecedor: ${selectedSupplier.trade_name || selectedSupplier.legal_name}` : "",
+    dateFrom || dateTo ? `vencimentos ${dateFrom ? `de ${reportDate(dateFrom)}` : ""}${dateTo ? ` até ${reportDate(dateTo)}` : ""}`.trim() : "",
+    queryText ? `busca: "${queryText}"` : "",
+  ].filter(Boolean).join(" · ");
+  const printRows = (printRowsResult?.data ?? null) as Payable[] | null;
+  const printSpec = printRows ? buildLedgerSpec({
+    direction: "out", today: reportToday, scopeLabel, filtersLabel,
+    rows: printRows.map((row) => {
+      const supplier = relatedOne(row.suppliers), values = titleFinancialValues(row);
+      const name = supplier?.trade_name || supplier?.legal_name || row.beneficiary_name || "Fornecedor não identificado";
+      return {
+        id: row.id, partyId: supplier?.id ?? row.beneficiary_tax_id ?? name, party: name, partyNote: null,
+        reference: [row.document, row.installment_label].filter(Boolean).join(" · ") || "Conta a pagar",
+        detail: [sourceLabel(row), row.notes].filter(Boolean).join(" · ").slice(0, 90) || undefined, dueDate: row.due_date,
+        original: values.original, updated: values.updated, paid: values.paid, remaining: values.remaining, status: row.status, partial: values.partial,
+        paidAt: row.paid_at, account: row.paid_account_name,
+      };
+    }),
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
+  const pageParams = { q: queryText, status, supplier: supplierId, period: dateRange.preset, from: dateFrom, to: dateTo };
   const paginationQuery = `q=${encodeURIComponent(queryText)}&status=${status}&supplier=${supplierId}&period=${dateRange.preset}&from=${dateFrom}&to=${dateTo}`;
 
   return (
@@ -168,6 +209,7 @@ export default async function PayablesPage({
       title="Contas a Pagar"
       description={`${company.name} · ${context} · compromissos, pagamentos, fornecedores e folha de pagamento.`}
       actions={<>
+        <ReportPrintButton fileName={reportFileName("Contas a pagar", scopeLabel, reportToday)} href={reportHref("/financeiro/contas-a-pagar", pageParams)} />
         <Link prefetch={false} className="elos-button" href="/rh/folha">Abrir RH</Link>
         <Link prefetch={false} className="elos-button" href="/cadastros/fornecedores">Abrir fornecedores</Link>
       </>}
@@ -175,6 +217,9 @@ export default async function PayablesPage({
       {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
       {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
 
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
+      {printSpec ? <ReportAutoPrint fileName={printSpec.fileName} returnHref={reportHref("/financeiro/contas-a-pagar", pageParams, false)} /> : null}
+      {printRowsResult?.error ? <div className="auth-message error workspace-message">Não foi possível montar o relatório completo: {printRowsResult.error.message}</div> : null}
       {schemaMissing ? (
         <section className="setup-panel">
           <span>Banco de dados pendente</span>

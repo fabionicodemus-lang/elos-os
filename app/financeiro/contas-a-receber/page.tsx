@@ -4,6 +4,14 @@ import { AppShell } from "@/components/app-shell";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { resolveDateRange } from "@/lib/date-range";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { ReportAutoPrint } from "@/components/report/report-auto-print";
+import { buildLedgerSpec } from "@/lib/reports/builders/ledger.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { isPrintMode, reportHref } from "@/lib/reports/print-url.mjs";
+import { dateBR as reportDate, reportFileName, todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Client = { id: string; name: string; tax_id: string | null };
 type Unit = { id: string; code: string };
@@ -93,9 +101,11 @@ export default async function AccountsReceivablePage({
     from?: string;
     to?: string;
     page?: string;
+    imprimir?: string;
   }>;
 }) {
   const params = await searchParams;
+  const printMode = isPrintMode(params);
   const { supabase, company, companyId, projectId } = await requireCompanyPermission("receivables.view");
   const queryText = (params.q ?? "").trim();
   const status = ["open", "paid", "cancelled"].includes(params.status ?? "") ? params.status! : "";
@@ -122,27 +132,31 @@ export default async function AccountsReceivablePage({
     .limit(500);
   if (projectId) salesQuery = salesQuery.eq("project_id", projectId);
 
-  let listQuery = supabase
-    .from("receivables")
-    .select(
-      "id, sale_id, category, description, sequence_number, sequence_total, due_date, amount, adjusted_amount, correction_amount, adjustment_index, correction_base_month, correction_base_value, correction_reference_month, correction_reference_value, correction_locked, status, paid_at, paid_amount, paid_account_name, clients(id, name, tax_id), units(id, code), sales(id, number)",
-      { count: "exact" },
-    )
-    .eq("company_id", companyId)
-    .order("due_date", { ascending: true })
-    .range(fromRow, toRow);
-  if (projectId) listQuery = listQuery.eq("project_id", projectId);
-  if (saleId) listQuery = listQuery.eq("sale_id", saleId);
-  if (status) listQuery = listQuery.eq("status", status);
-  if (category) listQuery = listQuery.eq("category", category);
-  if (dateFrom) listQuery = listQuery.gte("due_date", dateFrom);
-  if (dateTo) listQuery = listQuery.lte("due_date", dateTo);
-  if (queryText) {
-    const safe = queryText.replace(/[,%()]/g, " ").trim();
-    listQuery = listQuery.or(`description.ilike.%${safe}%,adjustment_index.ilike.%${safe}%`);
-  }
+  const filteredQuery = (count: boolean) => {
+    let query = supabase
+      .from("receivables")
+      .select(
+        "id, sale_id, category, description, sequence_number, sequence_total, due_date, amount, adjusted_amount, correction_amount, adjustment_index, correction_base_month, correction_base_value, correction_reference_month, correction_reference_value, correction_locked, status, paid_at, paid_amount, paid_account_name, clients(id, name, tax_id), units(id, code), sales(id, number)",
+        count ? { count: "exact" } : undefined,
+      )
+      .eq("company_id", companyId)
+      .order("due_date", { ascending: true })
+      .order("id");
+    if (projectId) query = query.eq("project_id", projectId);
+    if (saleId) query = query.eq("sale_id", saleId);
+    if (status) query = query.eq("status", status);
+    if (category) query = query.eq("category", category);
+    if (dateFrom) query = query.gte("due_date", dateFrom);
+    if (dateTo) query = query.lte("due_date", dateTo);
+    if (queryText) {
+      const safe = queryText.replace(/[,%()]/g, " ").trim();
+      query = query.or(`description.ilike.%${safe}%,adjustment_index.ilike.%${safe}%`);
+    }
+    return query;
+  };
+  const listQuery = filteredQuery(true).range(fromRow, toRow);
 
-  const [projectResult, salesResult, listResult, summaryResult] = await Promise.all([
+  const [projectResult, salesResult, listResult, summaryResult, printRowsResult] = await Promise.all([
     projectQuery,
     salesQuery,
     listQuery,
@@ -151,6 +165,7 @@ export default async function AccountsReceivablePage({
       p_project_id: projectId,
       p_sale_id: saleId || null,
     }),
+    printMode ? loadCompleteFinanceRows(filteredQuery(false)).catch((error: Error) => ({ data: null, error })) : Promise.resolve(null),
   ]);
 
   const sales = (salesResult.data ?? []) as unknown as Sale[];
@@ -169,6 +184,33 @@ export default async function AccountsReceivablePage({
   }) as Summary;
   const totalPages = Math.max(1, Math.ceil((listResult.count ?? 0) / PAGE_SIZE));
   const project = projectResult.data;
+  const reportToday = todayInBrazil();
+  const scopeLabel = project ? [project.code, project.name].filter(Boolean).join(" · ") : "Todas as obras";
+  const statusLabels: Record<string, string> = { open: "em aberto", paid: "recebidas", cancelled: "canceladas" };
+  const selectedSale = sales.find((sale) => sale.id === saleId);
+  const filtersLabel = [
+    status ? `situação: ${statusLabels[status]}` : "",
+    category ? `tipo: ${categoryLabels[category]}` : "",
+    selectedSale ? `venda: ${relatedOne(selectedSale.units)?.code ?? ""} · ${relatedOne(selectedSale.clients)?.name ?? ""}` : "",
+    dateFrom || dateTo ? `vencimentos ${dateFrom ? `de ${reportDate(dateFrom)}` : ""}${dateTo ? ` até ${reportDate(dateTo)}` : ""}`.trim() : "",
+    queryText ? `busca: "${queryText}"` : "",
+  ].filter(Boolean).join(" · ");
+  const printRows = (printRowsResult?.data ?? null) as Receivable[] | null;
+  const printSpec = printRows ? buildLedgerSpec({
+    direction: "in", today: reportToday, scopeLabel, filtersLabel,
+    rows: printRows.map((row) => {
+      const client = relatedOne(row.clients), unit = relatedOne(row.units), sale = relatedOne(row.sales), values = titleFinancialValues(row);
+      return {
+        id: row.id, partyId: client?.id ?? null, party: client?.name ?? "Cliente não identificado", partyNote: unit?.code ? `Unid. ${unit.code}` : null,
+        reference: `${unit?.code ? `Unid. ${unit.code}` : "Unidade"} · ${categoryLabels[row.category] ?? row.category} ${row.sequence_number}/${row.sequence_total}`,
+        detail: sale?.number ? `Venda ${sale.number}` : undefined, dueDate: row.due_date,
+        original: values.original, updated: values.updated, paid: values.paid, remaining: values.remaining, status: row.status, partial: values.partial,
+        paidAt: row.paid_at, account: row.paid_account_name,
+      };
+    }),
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
+  const pageParams = { q: queryText, status, category, sale: saleId, period: dateRange.preset, from: dateFrom, to: dateTo };
   const paginationQuery = `q=${encodeURIComponent(queryText)}&status=${status}&category=${category}&sale=${saleId}&period=${dateRange.preset}&from=${dateFrom}&to=${dateTo}`;
 
   return (
@@ -181,6 +223,7 @@ export default async function AccountsReceivablePage({
       description={`${company.name}${project ? ` · ${project.code ? `${project.code} · ` : ""}${project.name}` : " · todas as obras"}`}
       actions={
         <>
+          <ReportPrintButton fileName={reportFileName("Contas a receber", scopeLabel, reportToday)} href={reportHref("/financeiro/contas-a-receber", pageParams)} />
           <Link prefetch={false} className="elos-button" href="/comercial/planos-de-pagamento">Planos de Pagamento</Link>
           <Link prefetch={false} className="elos-button" href="/comercial/vendas">Vendas</Link>
           <Link prefetch={false} className="elos-button" href="/financeiro/gestao-inadimplencias">Gestão de Inadimplências</Link>
@@ -189,6 +232,9 @@ export default async function AccountsReceivablePage({
         </>
       }
     >
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
+      {printSpec ? <ReportAutoPrint fileName={printSpec.fileName} returnHref={reportHref("/financeiro/contas-a-receber", pageParams, false)} /> : null}
+      {printRowsResult?.error ? <div className="auth-message error workspace-message">Não foi possível montar o relatório completo: {printRowsResult.error.message}</div> : null}
       {listResult.error || summaryResult.error ? (
         <div className="auth-message error workspace-message">Não foi possível carregar as contas a receber. Confirme a instalação da atualização financeira no Supabase.</div>
       ) : null}

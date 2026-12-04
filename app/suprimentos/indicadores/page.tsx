@@ -3,6 +3,11 @@ import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
 import "../../procurement-intelligence.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildProcurementIndicatorsSpec } from "@/lib/reports/builders/procurement.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Project={id:string;code:string|null;name:string};
 type Request={id:string;request_number:string;status:string;created_at:string;approved_at:string|null};
@@ -77,8 +82,16 @@ export default async function ProcurementIndicatorsPage({searchParams}:{searchPa
   const planned=controlResult.data.reduce((s,row)=>s+Number(row.planned_total_cost),0);const committed=controlResult.data.reduce((s,row)=>s+Number(row.ordered_value),0);const receivedValue=controlResult.data.reduce((s,row)=>s+Number(row.received_value),0);const invoicedValue=controlResult.data.reduce((s,row)=>s+Number(row.invoiced_value),0);const stockValue=controlResult.data.reduce((s,row)=>s+Number(row.stock_value),0);const consumed=controlResult.data.reduce((s,row)=>s+Number(row.consumed_quantity),0);const coverageRisk=controlResult.data.filter(row=>["rupture","critical","order_now"].includes(row.coverage_status)).length;
   const evaluated=performanceResult.data.filter(row=>row.overall_score!=null);const best=evaluated[0]??null;const worst=evaluated.length?[...evaluated].sort((a,b)=>Number(a.overall_score)-Number(b.overall_score))[0]:null;
   const context=project?`${project.code?`${project.code} · `:""}${project.name}`:"Selecione uma obra";
+  const reportToday=todayInBrazil();
+  const printSpec=projectId&&!controlResult.error?buildProcurementIndicatorsSpec({scopeLabel:context,today:reportToday,from,to,
+    k:{requestToOrder:average(requestOrderLead),requestToOrderCount:requestOrderLead.length,orderToReceipt:average(orderReceiptLead),orderToReceiptCount:orderReceiptLead.length,noQuotation,savings:estimatedSavings,delayed,partial,blockedInvoices,openDivergences:openDiv.length,resolutionDays:average(resolvedDays),rejectionRate,rejectedQty},
+    cycle:{planned,committed,received:receivedValue,invoiced:invoicedValue,stock:stockValue,consumed,coverageRisk},
+    volumes:{requests:requests.length,openRequests:requests.filter(row=>!["attended"].includes(row.status)).length,quotations:quotations.length,orders:orders.length,ordersValue:orders.reduce((s,row)=>s+Number(row.total_amount),0),receipts:receipts.length,receiptsValue:receiptItems.reduce((s,row)=>s+Number(row.accepted_amount),0),invoices:invoices.length,invoicesValue:invoices.reduce((s,row)=>s+Number(row.invoice_total),0)},
+    suppliers:performanceResult.data}):null;
+  const printBranding=printSpec?await loadReportBranding(supabase,companyId,company.name,projectId,reportToday):null;
 
-  return <AppShell activeGroup="procurement" activeItem="procurement-indicators" eyebrow="Suprimentos · Gestão" title="Indicadores de Suprimentos" description={`${company.name} · ${context} · velocidade, competição, entrega, qualidade, cobertura e desempenho financeiro do ciclo de materiais.`} actions={<><Link prefetch={false} className="elos-button secondary" href="/suprimentos/controle-integrado">Controle integrado</Link><Link prefetch={false} className="elos-button" href="/suprimentos/desempenho-fornecedores">Fornecedores</Link></>}>
+  return <AppShell activeGroup="procurement" activeItem="procurement-indicators" eyebrow="Suprimentos · Gestão" title="Indicadores de Suprimentos" description={`${company.name} · ${context} · velocidade, competição, entrega, qualidade, cobertura e desempenho financeiro do ciclo de materiais.`} actions={<><ReportPrintButton fileName={printSpec?.fileName??"Indicadores de suprimentos"} disabled={!printSpec}/><Link prefetch={false} className="elos-button secondary" href="/suprimentos/controle-integrado">Controle integrado</Link><Link prefetch={false} className="elos-button" href="/suprimentos/desempenho-fornecedores">Fornecedores</Link></>}>
+    {printSpec&&printBranding?<ReportDocument spec={printSpec} branding={printBranding}/>:null}
     {controlResult.error?<div className="auth-message error workspace-message">A estrutura de indicadores ainda não está instalada. Execute a migration <strong>0066</strong>.</div>:null}
     {!projectId?<div className="intelligence-empty">Selecione uma obra no topo.</div>:<>
       <section className="indicator-filter"><form method="get"><label>De<input name="from" type="date" defaultValue={from}/></label><label>Até<input name="to" type="date" defaultValue={to}/></label><button type="submit">Atualizar período</button></form><span>Período aplicado aos fluxos concluídos; cobertura e estoque refletem o saldo atual.</span></section>

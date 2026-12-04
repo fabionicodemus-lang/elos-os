@@ -2,7 +2,13 @@ import { titleFinancialTimeline, titleFinancialValues } from "@/lib/finance/titl
 import { loadCompleteFinanceRows, loadTitlePaymentHistory } from "@/lib/finance/payment-history";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
-import { DashboardPrintButton } from "@/app/dashboard/dashboard-print-button";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { ReportAutoPrint } from "@/components/report/report-auto-print";
+import { buildRealizedSpec } from "@/lib/reports/builders/realized.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { isPrintMode, reportHref } from "@/lib/reports/print-url.mjs";
+import { reportFileName } from "@/lib/reports/format.mjs";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { dateRangePresetLabels, resolveDateRange } from "@/lib/date-range";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -151,9 +157,11 @@ export default async function FinancialReportsPage({
     period?: string;
     from?: string;
     to?: string;
+    imprimir?: string;
   }>;
 }) {
   const params = await searchParams;
+  const printMode = isPrintMode(params);
   const { supabase, company, companyId, projectId } = await requireCompanyPermission("reports.view");
   const grouping = (["month", "quarter", "year"].includes(params.grouping ?? "") ? params.grouping : "month") as "month" | "quarter" | "year";
   const dateRange = resolveDateRange(params.period, params.from, params.to);
@@ -337,6 +345,20 @@ export default async function FinancialReportsPage({
         : "sem lançamentos";
   const periodHeading = dateRange.preset === "all" ? "Todo o período" : dateRangePresetLabels[dateRange.preset];
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Todas as obras";
+  const pageParams = { grouping, period: dateRange.preset, from: dateFrom, to: dateTo };
+  const groupingLabels = { month: "Visão mensal", quarter: "Visão trimestral", year: "Visão anual" } as const;
+  const reportName = reportFileName("Recebimentos e pagamentos", context, today);
+  const printSpec = printMode ? buildRealizedSpec({
+    scopeLabel: context, periodLabel: `${periodHeading} (${periodDescription})`, today, groupingLabel: groupingLabels[grouping],
+    totals: { revenueRealized, revenueForecast, expenseRealized, expenseForecast, realizedResult, projectedResult, overdueTotal, delinquencyRate },
+    buckets, aging: aging.map(({ label, amount, count }) => ({ label, amount, count })), topClients, topSuppliers, categories: categoryRows,
+    movements: entries.filter((entry) => entry.situation === "realized").map((entry) => ({
+      id: entry.id, date: entry.effectiveDate, direction: entry.direction, party: entry.partyName, amount: entry.amount,
+      reference: entry.direction === "in" ? [entry.unitCode ? `Unid. ${entry.unitCode}` : "", categoryLabels[entry.category] ?? entry.category].filter(Boolean).join(" · ") : "Conta a pagar",
+    })),
+    notes: incompleteHistoryCount > 0 ? [`Histórico por data pendente em ${incompleteHistoryCount} título(s): os totais realizados estão incompletos.`] : [],
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, today) : null;
 
   return (
     <AppShell
@@ -348,12 +370,14 @@ export default async function FinancialReportsPage({
       description={`${company.name} · ${context} · ${periodDescription}.`}
       actions={
         <>
-          <DashboardPrintButton className="elos-button" label="Imprimir relatório / PDF" />
+          <ReportPrintButton fileName={reportName} href={reportHref("/financeiro/relatorios", pageParams)} />
           <Link prefetch={false} className="elos-button" href="/financeiro/fluxo-de-caixa">Fluxo de Caixa</Link>
           <Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link>
         </>
       }
     >
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
+      {printSpec ? <ReportAutoPrint fileName={printSpec.fileName} returnHref={reportHref("/financeiro/relatorios", pageParams, false)} /> : null}
       {incompleteHistoryCount > 0 ? <div className="auth-message error workspace-message">Histórico por data pendente em {incompleteHistoryCount} título(s). Os totais realizados estão incompletos.</div> : null}
       {payablesResult.error || receivablesResult.error ? (
         <div className="auth-message error workspace-message">Não foi possível consolidar todos os dados financeiros do relatório.</div>

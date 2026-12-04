@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildPortfolioSpec } from "@/lib/reports/builders/portfolio.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 function money(value: number | null | undefined) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value ?? 0));
@@ -43,12 +48,23 @@ export default async function IncorporationPage({ searchParams }: { searchParams
   if (params.status === "repasse") rows = rows.filter(r => !["released","cancelled"].includes(r.transfer_status));
   if (params.status === "termination") rows = rows.filter(r => ["draft","approved"].includes(r.termination_status ?? ""));
   if (params.status === "active") rows = rows.filter(r => r.sale_status === "active");
+  const reportToday = todayInBrazil();
+  const projectResult = projectId ? await supabase.from("projects").select("name,code").eq("company_id", companyId).eq("id", projectId).maybeSingle() : { data: null };
+  const reportProject = projectResult.data as { name: string; code: string | null } | null;
+  const reportScope = reportProject ? [reportProject.code, reportProject.name].filter(Boolean).join(" · ") : "Todas as obras";
+  const statusLabels: Record<string, string> = { active: "somente vendas ativas", overdue: "com inadimplência", repasse: "repasse pendente", termination: "distrato em análise" };
+  const printSpec = buildPortfolioSpec({
+    scopeLabel: reportScope, today: reportToday, summary, rows,
+    filtersLabel: [statusLabels[params.status ?? ""] ?? "", q ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
+  });
+  const printBranding = await loadReportBranding(supabase, companyId, company.name, projectId ?? null, reportToday);
 
   return <AppShell
     activeGroup="commercial" activeItem="incorporation" eyebrow="Comercial · Incorporação"
     title="Carteira da incorporadora"
     description={`${company.name} · contratos, recebíveis, permutas, repasses, cobrança, aditivos e distratos em uma única visão.`}
     actions={<>
+      <ReportPrintButton fileName={printSpec.fileName} disabled={Boolean(portfolioResult.error)} />
       <Link className="elos-button" prefetch={false} href="/comercial/incorporacao/resultado">Resultado do empreendimento</Link>
       <Link className="elos-button" prefetch={false} href="/comercial/incorporacao/viabilidade">Estudo de Viabilidade de Permuta</Link>
       <Link className="elos-button" prefetch={false} href="/comercial/incorporacao/tabelas">Tabelas de venda</Link>
@@ -56,6 +72,7 @@ export default async function IncorporationPage({ searchParams }: { searchParams
       <Link className="elos-button" prefetch={false} href="/comercial/vendas">Vendas</Link>
     </>}
   >
+    <ReportDocument spec={printSpec} branding={printBranding} />
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {summaryResult.error || portfolioResult.error ? <div className="auth-message error workspace-message">A migration do ERP de incorporação precisa estar aplicada antes de usar esta tela.</div> : null}
