@@ -49,6 +49,10 @@ export function ContractMeasurementDialog({ contracts, contractItems, draft, mea
   const [resetMapping,setResetMapping]=useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const range = useMemo(() => monthRange(), []);
+  const [periodStart,setPeriodStart]=useState(measurement?.period_start ?? (initial ? String(initial.periodStart??"") : range.start));
+  const [periodEnd,setPeriodEnd]=useState(measurement?.period_end ?? (initial ? String(initial.periodEnd??"") : range.end));
+  const [notes,setNotes]=useState(measurement?.notes ?? String(initial?.notes??""));
+  const [contractorNotes,setContractorNotes]=useState(measurement?.contractor_notes ?? String(initial?.contractorNotes??""));
   const initialContractId = measurement?.contract_id ?? (initial ? String(initial.contractId??"") : contracts[0]?.id??"");
   const [contractId, setContractId] = useState(initialContractId);
   const [rows, setRows] = useState<Row[]>([]);
@@ -92,8 +96,8 @@ export function ContractMeasurementDialog({ contracts, contractItems, draft, mea
           {overContract ? <p className="auth-message error" role="alert">A quantidade extraída ultrapassa o saldo do contrato. Corrija a medição ou regularize o aditivo antes de salvar.</p> : null}
           <section className="measurement-form-grid">
             <label className="span2">Contrato<select name="contract_id" value={contractId} onChange={(event) => {setContractId(event.target.value);if(initial){setResetMapping(true);setUnmapped((initial.allExtractedItems as UnmappedItem[])??[]);}}} disabled={Boolean(measurement)} required><option value="">Selecione</option>{contracts.map((contract) => <option key={contract.id} value={contract.id}>{contract.contract_number} · {contract.title} · {contract.supplier_name}</option>)}</select>{measurement ? <input type="hidden" name="contract_id" value={contractId} /> : null}</label>
-            <label>Início do período<input name="period_start" type="date" defaultValue={measurement?.period_start ?? (initial ? String(initial.periodStart??"") : range.start)} min={selectedContract?.start_date} max={selectedContract?.end_date} required /></label>
-            <label>Fim do período<input name="period_end" type="date" defaultValue={measurement?.period_end ?? (initial ? String(initial.periodEnd??"") : range.end)} min={selectedContract?.start_date} max={selectedContract?.end_date} required /></label>
+            <label>Início do período<input name="period_start" type="date" value={periodStart} onChange={e=>setPeriodStart(e.target.value)} min={selectedContract?.start_date} max={selectedContract?.end_date} required /></label>
+            <label>Fim do período<input name="period_end" type="date" value={periodEnd} onChange={e=>setPeriodEnd(e.target.value)} min={selectedContract?.start_date} max={selectedContract?.end_date} required /></label>
             <div className="measurement-contract-summary span4"><div><span>Fornecedor</span><strong>{selectedContract?.supplier_name ?? "—"}</strong></div><div><span>Valor atualizado</span><strong>{money(selectedContract?.current_value ?? 0)}</strong></div><div><span>Já medido</span><strong>{money(selectedContract?.measured_value ?? 0)}</strong></div><div><span>Saldo</span><strong>{money(Math.max(0, Number(selectedContract?.current_value ?? 0) - Number(selectedContract?.measured_value ?? 0)))}</strong></div></div>
           </section>
 
@@ -122,7 +126,7 @@ export function ContractMeasurementDialog({ contracts, contractItems, draft, mea
             <div className="measurement-total-card"><span>Valor bruto</span><strong>{money(gross)}</strong><div><span>Total de deduções</span><b>{money(deductions)}</b></div><div className="net"><span>Valor líquido</span><b>{money(net)}</b></div>{deductions > gross ? <small>As deduções não podem superar o valor medido.</small> : null}</div>
           </section>
 
-          <section className="measurement-form-grid notes"><label className="span2">Observações internas<textarea name="notes" rows={3} defaultValue={measurement?.notes ?? String(initial?.notes??"")} placeholder="Critérios, verificações e comentários da fiscalização." /></label><label className="span2">Observações do prestador<textarea name="contractor_notes" rows={3} defaultValue={measurement?.contractor_notes ?? String(initial?.contractorNotes??"")} placeholder="Ressalvas apresentadas pelo prestador ou informações do boletim." /></label></section>
+          <section className="measurement-form-grid notes"><label className="span2">Observações internas<textarea name="notes" rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Critérios, verificações e comentários da fiscalização." /></label><label className="span2">Observações do prestador<textarea name="contractor_notes" rows={3} value={contractorNotes} onChange={e=>setContractorNotes(e.target.value)} placeholder="Ressalvas apresentadas pelo prestador ou informações do boletim." /></label></section>
         </div>
         <div className="measurement-dialog-foot"><div><small>{payload.length} item(ns) com quantidade informada</small><strong>{money(net)} líquido</strong></div><div><button type="button" onClick={() => dialog.current?.close()}>Cancelar</button><button className="primary" type="submit" disabled={pending || unmapped.length>0 || overContract || !payload.length || gross <= 0 || deductions > gross}>{pending?"Salvando…":"Salvar medição"}</button></div></div>
       </form>
