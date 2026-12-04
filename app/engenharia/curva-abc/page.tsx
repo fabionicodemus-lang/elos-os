@@ -3,6 +3,11 @@ import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { abcSummary, classifyAbc } from "@/lib/preconstruction/abc.mjs";
 import "../../preconstruction-95.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildAbcSpec } from "@/lib/reports/builders/engineering-cost.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Budget = { id: string; code: string; version: string; name: string; status: string; is_base: boolean; updated_at: string };
 type ServiceRow = { budget_item_id: string; code: string | null; description: string; unit: string; quantity: number; unit_direct_cost: number; total_direct_cost: number };
@@ -65,11 +70,20 @@ export default async function AbcPage({ searchParams }: { searchParams: Promise<
   const summary = abcSummary(currentRows);
   const total = currentRows.reduce((sum, row) => sum + Number(row.value), 0);
   const schemaMissing = Boolean(servicesResult.error || inputsResult.error);
+  const reportToday = todayInBrazil();
+  const projectResult = projectId ? await supabase.from("projects").select("name,code").eq("company_id", companyId).eq("id", projectId).maybeSingle() : { data: null };
+  const reportProject = projectResult.data as { name: string; code: string | null } | null;
+  const printSpec = budget && !schemaMissing ? buildAbcSpec({
+    scopeLabel: reportProject ? [reportProject.code, reportProject.name].filter(Boolean).join(" · ") : "Obra", today: reportToday,
+    budgetLabel: `${budget.code} · ${budget.version} · ${budget.name}`, kind: tab, rows: currentRows, summary,
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
 
   return (
     <AppShell activeGroup="engineering" activeItem="abc" eyebrow="Engenharia · Orçamento" title="Curva ABC"
       description={`${company.name} · serviços e insumos ordenados por impacto financeiro.`}
-      actions={<><Link prefetch={false} className="elos-button" href="/engenharia/preobra">Painel Pré-Obra</Link>{budget ? <Link prefetch={false} className="elos-button" href={`/engenharia/orcamentos/${budget.id}`}>Abrir orçamento</Link> : null}</>}>
+      actions={<><ReportPrintButton fileName={printSpec?.fileName ?? "Curva ABC"} disabled={!printSpec} /><Link prefetch={false} className="elos-button" href="/engenharia/preobra">Painel Pré-Obra</Link>{budget ? <Link prefetch={false} className="elos-button" href={`/engenharia/orcamentos/${budget.id}`}>Abrir orçamento</Link> : null}</>}>
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
       {!projectId ? <div className="pre95-empty">Selecione uma obra.</div> : null}
       {projectId && !budget ? <div className="pre95-empty">A obra ainda não possui orçamento.</div> : null}
       {schemaMissing ? <div className="auth-message error workspace-message">A Curva ABC exige a migration do pacote Pré-Obra 9.5.</div> : null}

@@ -17,6 +17,11 @@ import { FeasibilityCubBaseline } from "./cub-baseline";
 import { FeasibilitySalesPlanManager } from "./sales-plan";
 import { TaxRegimeFields } from "./tax-regime-fields";
 import "../feasibility.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildFeasibilitySpec } from "@/lib/reports/builders/feasibility.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 type CashflowRow = {
   month:number; sales:number; receipts:number; land:number; projects:number; construction:number;
@@ -117,13 +122,20 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
   ];
 
   const managedStructureError = constructionAreasResult.error || salesVelocitiesResult.error;
+  const reportToday = todayInBrazil();
+  const printSpec = buildFeasibilitySpec({
+    study, metrics: calculated as unknown as Record<string, number | null>, today: reportToday, monthLabel: (month) => monthLabel(study, month),
+    cashflow: cashflow.map((row) => ({ ...row, label: monthLabel(study, row.month) })), unitTypes, constructionAreas,
+  });
+  const printBranding = await loadReportBranding(supabase, companyId, company.name, study.converted_project_id, reportToday);
 
   return <AppShell activeGroup="commercial" activeItem="feasibility"
     eyebrow="Comercial · Incorporação · Viabilidade" title={study.name}
     description={`${company.name} · ${study.code ? `${study.code} · ` : ""}${study.status === "converted" ? "baseline econômico aprovado" : "estudo em elaboração"}`}
-    actions={<><Link className="elos-button" prefetch={false} href="/comercial/incorporacao/viabilidade">Todos os estudos</Link>{study.converted_project_id ? <Link className="elos-button" prefetch={false} href="/empreendimentos">Abrir empreendimentos</Link> : null}</>}>
+    actions={<><ReportPrintButton fileName={printSpec.fileName} /><Link className="elos-button" prefetch={false} href="/comercial/incorporacao/viabilidade">Todos os estudos</Link>{study.converted_project_id ? <Link className="elos-button" prefetch={false} href="/empreendimentos">Abrir empreendimentos</Link> : null}</>}>
     {messages.error ? <div className="auth-message error workspace-message">{messages.error}</div> : null}
     {messages.success ? <div className="auth-message success workspace-message">{messages.success}</div> : null}
+    <ReportDocument spec={printSpec} branding={{ ...printBranding, projectName: study.converted_project_id ? printBranding.projectName : study.name }} />
     {studyResult.error || unitsResult.error || managedStructureError ? <div className="auth-message error workspace-message">A estrutura de viabilidade precisa estar atualizada. Aplique a migration mais recente para gerenciar áreas e plano de vendas.</div> : null}
 
     <div className="feasibility-page">

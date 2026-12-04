@@ -22,7 +22,10 @@ import {
   type PhysicalMonth,
   type StageProgressRow,
 } from "./dashboard-model-components";
-import { DashboardPrintButton } from "./dashboard-print-button";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { DashboardReport } from "./dashboard-report";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { reportFileName } from "@/lib/reports/format.mjs";
 import "../dashboard-model.css";
 
 const DAY_MS = 86_400_000;
@@ -626,6 +629,24 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     ? [activeProject.name, projectLocation].filter(Boolean).join(" · ")
     : `${activeCompany.name} · visão consolidada da empresa`;
   const canBackup = privileged || can("admin.data.view") || can("admin.data.export") || can("admin.data.manage");
+  const reportScope = activeProject ? [activeProject.code, activeProject.name].filter(Boolean).join(" · ") : activeCompany.name;
+  const reportBranding = activeProject ? await loadReportBranding(supabase, activeCompany.id, activeCompany.name, projectId, today) : null;
+  const canSchedule = can("schedule.view"), canCost = can("budgets.view") || can("payables.view"), canSales = can("sales.view") || can("projects.view"), canCash = can("payables.view") || can("receivables.view");
+  const reportInput = {
+    scopeLabel: reportScope, today, status: overallStatus as "ok" | "attention" | "critical",
+    physical: canSchedule ? { actual: physical.actual, planned: physical.planned, delayed: physical.delayed, forecast: physical.forecastIso } : null,
+    schedule: canSchedule ? { spi, slack: deliverySlack, delivery: activeProject?.delivery_date ?? null } : null,
+    cost: canCost ? { cpi } : null,
+    commercial: canSales ? { sold: soldUnits.length, total: activeUnits.length, vgvSold: Number(salesSummary.total_amount ?? 0), vgvAvailable } : null,
+    cash: canCash ? { nextNine: nextNineBalance } : null,
+    cashMonths: canCash ? cashMonths : null,
+    physicalMonths: canSchedule ? physicalMonths : null,
+    stages: canSchedule ? stageRows : null,
+    budget: canCost ? { total: budgetTotal, paid: paidAmount, committed: committedAmount, remaining: budgetRemaining } : null,
+    quality: can("execution.quality.view") ? { score: qualityScore, firstApproval: qualityFirstApproval, pending: pendingQuality.length, blocked: blockedQuality.length } : null,
+    risks: risks.map(({ id, severity, title, description }) => ({ id, severity, title, description })),
+  };
+  const reportName = reportFileName("Dashboard geral da obra", reportScope, today);
 
   return <AppShell
     activeGroup="home"
@@ -634,17 +655,18 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     title="Dashboard Geral"
     description="Visão consolidada de todos os módulos, empreendimentos e atividades do Elos OS."
     actions={<>
-      <DashboardPrintButton label="🖨 Imprimir relatório" className="elos-button" />
+      <ReportPrintButton fileName={reportName} disabled={!activeProject} />
       {canBackup ? <Link prefetch={false} className="elos-button" href="/configuracoes/dados-backup">Exportar backup</Link> : null}
     </>}
   >
+    {reportBranding ? <DashboardReport input={reportInput} branding={reportBranding} /> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
 
     <div className="v20-dashboard">
       <header className="v20-head">
         <div><h2>Visão geral da obra</h2><p>{projectMeta}</p></div>
-        <div className="v20-head-actions"><span className={`v20-status ${overallStatus}`}>{statusLabel}</span><DashboardPrintButton /></div>
+        <div className="v20-head-actions"><span className={`v20-status ${overallStatus}`}>{statusLabel}</span><ReportPrintButton fileName={reportName} label="🖨 Exportar PDF" disabled={!activeProject} /></div>
       </header>
 
       {!activeProject ? <div className="v20-project-missing"><b>Nenhum empreendimento selecionado</b>Use o seletor no topo ou acesse Empreendimentos para iniciar.</div> : <div className="v20-grid">

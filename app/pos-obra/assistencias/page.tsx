@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildAssistanceSpec } from "@/lib/reports/builders/postwork.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -109,9 +114,17 @@ export default async function AssistancePage({ searchParams }: { searchParams: P
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Selecione um empreendimento";
   const today = new Date().toISOString().slice(0, 10);
   const activeStatuses = !selected || !["resolved", "rejected", "cancelled"].includes(selected.status);
+  const reportToday = todayInBrazil();
+  const printSpec = projectId && !structureError ? buildAssistanceSpec({
+    scopeLabel: context, today: reportToday, summary,
+    tickets: [...filtered].sort((a, b) => b.opened_at.localeCompare(a.opened_at)).map((ticket) => ({ ...ticket, unitCode: relatedOne(ticket.units)?.code ?? null, clientName: relatedOne(ticket.clients)?.name ?? null })),
+    filtersLabel: [params.status ? `situação: ${(statusLabels[params.status] ?? params.status).toLowerCase()}` : "", params.priority ? `prioridade: ${(priorityLabels[params.priority] ?? params.priority).toLowerCase()}` : "", params.category ? `categoria: ${(categoryLabels[params.category] ?? params.category).toLowerCase()}` : "", query ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
 
   return <AppShell activeGroup="postwork" activeItem="assistance" eyebrow="Pós-Obra · Relacionamento" title="Assistências Técnicas" description={`${company.name} · ${context} · chamados, garantia, vistoria, execução e aceite.`}
-    actions={canManage && projectId ? <a className="elos-button" href="?new=1">+ Abrir chamado</a> : undefined}>
+    actions={projectId ? <>{printSpec ? <ReportPrintButton fileName={printSpec.fileName} /> : null}{canManage ? <a className="elos-button" href="?new=1">+ Abrir chamado</a> : null}</> : undefined}>
+    {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {structureError ? <div className="auth-message error workspace-message">A estrutura de Assistências Técnicas ainda não está instalada. Execute a migration <strong>20260729_0053_postwork_assistance.sql</strong>.</div> : null}

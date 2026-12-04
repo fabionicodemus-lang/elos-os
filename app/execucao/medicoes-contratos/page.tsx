@@ -19,6 +19,11 @@ import {
   type MeasurementRecord,
 } from "./measurement-client";
 import "../../execution-contract-measurements.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildMeasurementBulletinSpec, buildMeasurementsListSpec } from "@/lib/reports/builders/measurements.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Project = { id: string; code: string | null; name: string };
 type Supplier = { id: string; legal_name: string; trade_name: string | null; tax_id: string | null };
@@ -139,12 +144,24 @@ export default async function ContractMeasurementsPage({ searchParams }: {
   const inFinance = measurements.filter((measurement) => ["invoiced", "paid"].includes(measurement.status)).reduce((sum, measurement) => sum + Number(measurement.net_amount), 0);
   const paid = measurements.filter((measurement) => measurement.status === "paid").reduce((sum, measurement) => sum + Number(measurement.paid_amount), 0);
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Selecione uma obra";
+  const reportToday = todayInBrazil();
+  const selectedSupplier = selected ? supplierMap.get(selected.supplier_id) ?? null : null;
+  const printSpec = !projectId || structureError ? null : selected ? buildMeasurementBulletinSpec({
+    scopeLabel: context, today: reportToday, measurement: selected, contract: contractMap.get(selected.contract_id) ?? null,
+    supplierName: supplierName(selectedSupplier), supplierTaxId: selectedSupplier?.tax_id ?? null, items: selectedItems, payable,
+  }) : buildMeasurementsListSpec({
+    scopeLabel: context, today: reportToday, measurements: filtered, contractMap, supplierName: (id: string) => supplierName(supplierMap.get(id)),
+    totals: { count: measurements.length, submitted: submittedCount, grossApproved, netApproved, inFinance, paid },
+    filtersLabel: [params.status ? `situação: ${(statusLabels[params.status] ?? params.status).toLowerCase()}` : "", query ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
+  });
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
 
   return <AppShell
     activeGroup="execution" activeItem="contract-measurements" eyebrow="Execução · Contratos" title="Medições dos Contratos"
     description={`${company.name} · ${context} · quantidades executadas, acumulados, retenções, aprovação técnica e atendimento financeiro.`}
-    actions={canManage && projectId ? <ContractMeasurementDialog contracts={dialogContracts} contractItems={contractItemsResult.data} autoOpen={params.new === "1"} /> : undefined}
+    actions={projectId ? <>{printSpec ? <ReportPrintButton fileName={printSpec.fileName} label={selected ? "Imprimir boletim / PDF" : "Imprimir relatório / PDF"} /> : null}{canManage ? <ContractMeasurementDialog contracts={dialogContracts} contractItems={contractItemsResult.data} autoOpen={params.new === "1"} /> : null}</> : undefined}
   >
+    {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {structureError ? <div className="auth-message error workspace-message">A estrutura das medições ainda não está instalada. Execute a migration <strong>20260728_0039_execution_contract_measurements.sql</strong>.</div> : null}

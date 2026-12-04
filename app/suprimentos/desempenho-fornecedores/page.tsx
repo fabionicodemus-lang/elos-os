@@ -3,6 +3,11 @@ import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
 import "../../procurement-intelligence.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildSupplierPerformanceSpec } from "@/lib/reports/builders/procurement.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 
 type Project={id:string;code:string|null;name:string};
 type Performance={company_id:string;project_id:string;supplier_id:string;legal_name:string;trade_name:string|null;category:string|null;status:string;order_count:number;ordered_quantity:number;accepted_quantity:number;rejected_quantity:number;ordered_value:number;receipt_count:number;on_time_receipts:number;avg_delivery_days:number|null;invoice_count:number;matched_invoices:number;invoice_item_count:number;conforming_price_items:number;discrepancy_count:number;resolved_discrepancy_count:number;avg_resolution_days:number|null;punctuality_score:number;completeness_score:number;quality_score:number;price_score:number;resolution_score:number;documentation_score:number;overall_score:number|null;classification:string};
@@ -28,9 +33,16 @@ export default async function SupplierPerformancePage({searchParams}:{searchPara
   const critical=evaluated.filter(row=>row.classification==="Crítico").length;
   const rejection=evaluated.reduce((s,row)=>s+Number(row.rejected_quantity),0);
   const context=project?`${project.code?`${project.code} · `:""}${project.name}`:"Selecione uma obra";
+  const reportToday=todayInBrazil();
+  const sortLabels:Record<string,string>={orders:"ordem: pedidos",value:"ordem: valor",risk:"ordem: risco"};
+  const printSpec=projectId&&!performanceResult.error?buildSupplierPerformanceSpec({scopeLabel:context,today:reportToday,rows,
+    totals:{evaluated:evaluated.length,withoutHistory:performanceResult.data.length-evaluated.length,average,excellent,critical,rejected:rejection},
+    filtersLabel:[params.classification?`classe: ${params.classification}`:"",query?`busca: "${params.q?.trim()}"`:"",sortLabels[params.sort??""]??""].filter(Boolean).join(" · ")}):null;
+  const printBranding=printSpec?await loadReportBranding(supabase,companyId,company.name,projectId,reportToday):null;
 
   return <AppShell activeGroup="procurement" activeItem="supplier-performance" eyebrow="Suprimentos · Inteligência" title="Desempenho de Fornecedores" description={`${company.name} · ${context} · avaliação automática baseada em pedidos, entregas, rejeições, preços, documentos e resolução de divergências.`}
-    actions={<><Link prefetch={false} className="elos-button secondary" href="/suprimentos/controle-integrado">Controle integrado</Link><Link prefetch={false} className="elos-button" href="/suprimentos/indicadores">Indicadores</Link></>}>
+    actions={<><ReportPrintButton fileName={printSpec?.fileName??"Desempenho de fornecedores"} disabled={!printSpec}/><Link prefetch={false} className="elos-button secondary" href="/suprimentos/controle-integrado">Controle integrado</Link><Link prefetch={false} className="elos-button" href="/suprimentos/indicadores">Indicadores</Link></>}>
+    {printSpec&&printBranding?<ReportDocument spec={printSpec} branding={printBranding}/>:null}
     {performanceResult.error?<div className="auth-message error workspace-message">A avaliação automática ainda não está instalada. Execute a migration <strong>0066</strong>.</div>:null}
     {!projectId?<div className="intelligence-empty">Selecione uma obra no topo.</div>:<>
       <section className="intelligence-kpis"><article><span>Fornecedores avaliados</span><strong>{evaluated.length}</strong><small>{performanceResult.data.length-evaluated.length} ainda sem histórico</small></article><article><span>Nota média</span><strong>{number(average)}</strong><small>escala de 0 a 100</small></article><article><span>Excelente</span><strong>{excellent}</strong><small>nota igual ou superior a 90</small></article><article className={critical?"danger":""}><span>Críticos</span><strong>{critical}</strong><small>nota inferior a 60</small></article><article><span>Quantidade rejeitada</span><strong>{number(rejection,3)}</strong><small>acumulada na obra</small></article></section>

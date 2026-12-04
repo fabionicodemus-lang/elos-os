@@ -13,6 +13,11 @@ import {
 } from "@/lib/cost-vs-budget/title-details";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildCostVsBudgetSpec } from "@/lib/reports/builders/engineering-cost.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 import {
   CostVsBudgetExpansionProvider,
   CostVsBudgetServiceRow,
@@ -281,6 +286,13 @@ export default async function CostVsBudgetPage({
   const balanceIsNegative = context.totals.balance < -0.01;
   const totalStatus = classifySummary(context.totals.budget, context.totals.forecast);
   const allErrors = [...context.errors, ...hierarchyErrors];
+  const reportToday = todayInBrazil();
+  const printSpec = projectId && context.budget ? buildCostVsBudgetSpec({
+    scopeLabel: projectLabel, today: reportToday, budgetLabel: `${context.budget.code} · ${context.budget.version} · ${context.budget.name}`,
+    totals: context.totals, totalStatus, groups: visibleGroups, ungrouped: ungroupedRows,
+    filtersLabel: [status ? `situação: ${statusLabels[status as CostVsBudgetStatus].toLowerCase()}` : "", query ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
+  }) : null;
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, reportToday) : null;
   const stickyHeaderStyle = {
     position: "sticky" as const,
     top: 0,
@@ -298,11 +310,13 @@ export default async function CostVsBudgetPage({
       description={`${company.name} · ${projectLabel}`}
       actions={
         <>
+          <ReportPrintButton fileName={printSpec?.fileName ?? "Custos x orçamento"} disabled={!printSpec} />
           <Link prefetch={false} className="elos-button" href="/engenharia/orcamentos">Abrir orçamentos</Link>
           <Link prefetch={false} className="elos-button" href="/engenharia/previsao-financeira">Previsão financeira</Link>
         </>
       }
     >
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
       {allErrors.length ? (
         <div className="auth-message error workspace-message">
           Parte da base de custos não pôde ser carregada: {allErrors.join(" · ")}

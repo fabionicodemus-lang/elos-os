@@ -27,6 +27,10 @@ import {
   type WithLog,
 } from "./daily-log-views";
 import "../../execution-daily-logs.css";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildDailyLogMonthSpec, buildDailyLogSpec } from "@/lib/reports/builders/daily-log.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
 
 type Project = { id: string; code: string | null; name: string };
 type Baseline = { id: string; status: string };
@@ -147,12 +151,18 @@ export default async function DailyLogsPage({ searchParams }: {
   const requirementsResult = selectedDiary
     ? await supabase.rpc("execution_daily_log_requirements", { p_log_id: selectedDiary.id })
     : { data: [], error: null };
+  const printSpec = !projectId || structureError ? null : selectedDiary ? buildDailyLogSpec({
+    scopeLabel: context, today, log: selectedDiary, weather: weatherMap.get(selectedDiary.id) ?? [], workforce: workforceMap.get(selectedDiary.id) ?? [],
+    services: servicesMap.get(selectedDiary.id) ?? [], occurrences: occurrencesMap.get(selectedDiary.id) ?? [], photos: selectedPhotos,
+  }) : buildDailyLogMonthSpec({ scopeLabel: context, today, month, logs: monthLogs, weatherMap, workforceMap, servicesMap, occurrencesMap, photosMap });
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, projectId, today) : null;
   const requirements = Array.isArray(requirementsResult.data) ? requirementsResult.data as { key: string; label: string; complete: boolean }[] : [];
   return <AppShell
     activeGroup="execution" activeItem="daily-logs" eyebrow="Execução · Controle de Campo" title="Diário de Obras"
     description={`${company.name} · ${context} · registro oficial diário de clima, equipes, serviços, ocorrências e evidências.`}
-    actions={canManage && projectId ? <DailyLogCreateDialog defaultShift={settings.default_shift} allowComplementary={settings.allow_complementary} /> : undefined}
+    actions={projectId ? <>{printSpec ? <ReportPrintButton fileName={printSpec.fileName} label={selectedDiary ? "Imprimir diário / PDF" : "Imprimir relatório do mês"} /> : null}{canManage ? <DailyLogCreateDialog defaultShift={settings.default_shift} allowComplementary={settings.allow_complementary} /> : null}</> : undefined}
   >
+    {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {structureError ? <div className="auth-message error workspace-message">A estrutura do Diário de Obras ainda não está instalada. Execute a migration <strong>20260728_0034_execution_daily_logs.sql</strong>.</div> : null}

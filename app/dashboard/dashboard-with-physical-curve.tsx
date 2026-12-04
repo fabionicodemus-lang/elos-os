@@ -5,6 +5,7 @@ import { fetchAllRows } from "@/lib/supabase-pagination";
 import { buildDashboardPhysicalMonths } from "@/lib/dashboard-physical-curve.mjs";
 import ModelDashboard from "./model-dashboard";
 import { PhysicalCurve, type PhysicalMonth } from "./dashboard-model-components";
+import { DashboardReport } from "./dashboard-report";
 
 type MembershipRow = { company_id: string };
 type ProjectRow = { id: string; company_id: string };
@@ -154,6 +155,11 @@ function replacePhysicalCurve(node: ReactNode, rows: PhysicalMonth[]): ReactNode
   if (Array.isArray(node)) return node.map((child) => replacePhysicalCurve(child, rows));
   if (!isValidElement(node)) return node;
   if (node.type === PhysicalCurve) return <PhysicalCurve rows={rows} />;
+  if (node.type === DashboardReport) {
+    const report = node as ReactElement<Parameters<typeof DashboardReport>[0]>;
+    if (!report.props.input.physicalMonths) return node;
+    return <DashboardReport {...report.props} input={{ ...report.props.input, physicalMonths: rows }} />;
+  }
 
   const element = node as ReactElement<{ children?: ReactNode }>;
   if (!("children" in element.props)) return node;

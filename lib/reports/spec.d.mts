@@ -21,7 +21,10 @@ export type Block =
   | { type: 'bars'; title?: string; hint?: string; series: string[]; rows: { label: string; values: number[]; note?: string }[]; format?: 'money' | 'percent' | 'number' }
   | { type: 'columns'; title?: string; hint?: string; series: string[]; labels: string[]; values: number[][]; line?: { label: string; values: number[] }; format?: 'money' | 'percent' | 'number' }
   | { type: 'lines'; title?: string; hint?: string; series: string[]; labels: string[]; values: (number | null)[][]; marker?: { index: number; label: string }; format?: 'money' | 'percent' | 'number' }
-  | { type: 'notes'; title?: string; items: string[] };
+  | { type: 'notes'; title?: string; items: string[] }
+  /** Printed only on screen reports (images are skipped by the server-side PDF). */
+  | { type: 'photos'; title?: string; hint?: string; items: { url: string; caption?: string }[] }
+  | { type: 'signatures'; items: { label: string; detail?: string }[] };
 
 export type ReportSpec = {
   /** Small caps line above the title, e.g. "Financeiro". */
@@ -50,6 +53,7 @@ export type ReportBranding = {
 export const SERIES_COLORS: string[];
 export function formatValue(value: number | null | undefined, format?: 'money' | 'percent' | 'number'): string;
 export function cellText(cell: Cell): string;
-export function chartScale(values: (number | null | undefined)[]): { min: number; max: number; y: (value: number, height: number) => number };
+export function chartScale(values: (number | null | undefined)[], options?: { percent?: boolean }): { min: number; max: number; ticks: number[]; y: (value: number, height: number) => number };
+export function tickLabel(value: number, format?: 'money' | 'percent' | 'number'): string;
 export function financialReportToSpec(report: import('./financial.mjs').FinancialReport, options: { scope: string; fileName: string }): ReportSpec;
 export function percent(value: number | null | undefined, digits?: number): string;

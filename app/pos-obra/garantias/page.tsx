@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildWarrantiesSpec } from "@/lib/reports/builders/postwork.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -137,9 +142,19 @@ export default async function WarrantiesPage({ searchParams }: {
   const structureError=policiesResult.error||assetsResult.error||maintenanceResult.error||ticketsResult.error||documentsResult.error||summaryResult.error;
   const context=project?`${project.code?`${project.code} · `:""}${project.name}`:"Selecione um empreendimento";
   const today=new Date().toISOString().slice(0,10);
+  const reportToday=todayInBrazil();
+  const assetMap=new Map(assets.map(item=>[item.id,item]));
+  const situationLabels:Record<string,string>={active:"vigentes",expiring:"vencendo",expired:"vencidas",cancelled:"canceladas"};
+  const printSpec=projectId&&!structureError?buildWarrantiesSpec({scopeLabel:context,today:reportToday,summary,
+    assets:filteredAssets.map(asset=>{const policy=policyMap.get(asset.policy_id);const situation=assetSituation(asset);return{...asset,policyName:policy?.name??null,categoryLabel:policy?categoryLabels[policy.category]??policy.category:undefined,unitCode:asset.unit_id?unitMap.get(asset.unit_id)?.code??null:null,supplierName:asset.supplier_id?supplierName(supplierMap.get(asset.supplier_id)):null,situation:situation.key,situationLabel:situation.label};}),
+    maintenance:[...maintenance].sort((a,b)=>a.due_date.localeCompare(b.due_date)).map(item=>{const asset=assetMap.get(item.asset_id);return{...item,assetLabel:asset?`${asset.asset_code} · ${asset.item_name}`:null};}),
+    pendingClaims:pendingTickets.map(ticket=>({...ticket,unitCode:relatedOne(ticket.units)?.code??null})),
+    filtersLabel:[params.situation?`situação: ${situationLabels[params.situation]??params.situation}`:"",params.category?`categoria: ${(categoryLabels[params.category]??params.category).toLowerCase()}`:"",query?`busca: "${params.q?.trim()}"`:""].filter(Boolean).join(" · ")}):null;
+  const printBranding=printSpec?await loadReportBranding(supabase,companyId,company.name,projectId,reportToday):null;
 
   return <AppShell activeGroup="postwork" activeItem="warranties" eyebrow="Pós-Obra · Cobertura e manutenção" title="Garantias" description={`${company.name} · ${context} · vigências, documentos, manutenção e análise de chamados.`}
-    actions={canManage&&projectId?<><a className="elos-button" href="?newPolicy=1">+ Regra de garantia</a><a className="elos-button" href="?newAsset=1">+ Item garantido</a></>:undefined}>
+    actions={projectId?<>{printSpec?<ReportPrintButton fileName={printSpec.fileName}/>:null}{canManage?<><a className="elos-button" href="?newPolicy=1">+ Regra de garantia</a><a className="elos-button" href="?newAsset=1">+ Item garantido</a></>:null}</>:undefined}>
+    {printSpec&&printBranding?<ReportDocument spec={printSpec} branding={printBranding}/>:null}
     <div className="warranty-page">
       {params.success?<div className="auth-message success workspace-message">{params.success}</div>:null}
       {params.error?<div className="auth-message error workspace-message">{params.error}</div>:null}

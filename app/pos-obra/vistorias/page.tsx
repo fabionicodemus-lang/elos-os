@@ -1,4 +1,9 @@
 import Link from "next/link";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { buildInspectionsSpec } from "@/lib/reports/builders/postwork.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { todayInBrazil } from "@/lib/reports/format.mjs";
 import { AppShell } from "@/components/app-shell";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -107,9 +112,18 @@ export default async function InspectionsPage({ searchParams }: { searchParams: 
   const filtered=inspections.filter((item)=>!params.status || item.status===params.status).filter((item)=>!params.unit || item.unit_id===params.unit).filter((item)=>!query || [item.number,relatedOne(item.units)?.code,relatedOne(item.clients)?.name,item.inspector_name].join(" ").toLocaleLowerCase("pt-BR").includes(query));
   const structureError=templatesResult.error || inspectionsResult.error || itemsResult.error || documentsResult.error || auditResult.error;
   const context=project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Selecione um empreendimento";
+  const reportToday=todayInBrazil();
+  const issuesByInspection=new Map<string,{open:number;overdue:number;nonconform:number}>();
+  itemsResult.data.forEach((item)=>{const entry=issuesByInspection.get(item.inspection_id)??{open:0,overdue:0,nonconform:0};if(item.result==="nonconform")entry.nonconform++;if(item.correction_status==="open"){entry.open++;if(item.correction_due_date&&item.correction_due_date<reportToday)entry.overdue++;}issuesByInspection.set(item.inspection_id,entry);});
+  const unitFilter=params.unit?units.find((unit)=>unit.id===params.unit)?.code:null;
+  const printSpec=projectId&&!structureError?buildInspectionsSpec({scopeLabel:context,today:reportToday,summary,
+    inspections:[...filtered].sort((a,b)=>String(b.scheduled_at??b.created_at).localeCompare(String(a.scheduled_at??a.created_at))).map((item)=>({...item,unitCode:relatedOne(item.units)?.code??null,clientName:relatedOne(item.clients)?.name??null,openIssues:issuesByInspection.get(item.id)?.open??0,overdueIssues:issuesByInspection.get(item.id)?.overdue??0,nonconform:issuesByInspection.get(item.id)?.nonconform??0})),
+    filtersLabel:[params.status?`situação: ${(statusLabels[params.status]??params.status).toLowerCase()}`:"",unitFilter?`unidade ${unitFilter}`:"",query?`busca: "${params.q?.trim()}"`:""].filter(Boolean).join(" · ")}):null;
+  const printBranding=printSpec?await loadReportBranding(supabase,companyId,company.name,projectId,reportToday):null;
 
   return <AppShell activeGroup="postwork" activeItem="inspections" eyebrow="Pós-Obra · Entrega" title="Vistorias e Chamados" description={`${company.name} · ${context} · checklists, pendências, reinspeção e termo de entrega.`}
-    actions={projectId && canManage ? <div className="inspection-page-actions"><Link prefetch={false} className="elos-button" href="?new=1">+ Nova vistoria</Link><Link prefetch={false} className="elos-button secondary" href="?template=1">+ Modelo de checklist</Link></div> : undefined}>
+    actions={projectId ? <div className="inspection-page-actions">{printSpec ? <ReportPrintButton fileName={printSpec.fileName} /> : null}{canManage ? <><Link prefetch={false} className="elos-button" href="?new=1">+ Nova vistoria</Link><Link prefetch={false} className="elos-button secondary" href="?template=1">+ Modelo de checklist</Link></> : null}</div> : undefined}>
+    {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {structureError ? <div className="auth-message error workspace-message">A estrutura de Vistorias e Chamados ainda não está instalada. Execute a migration <strong>20260729_0054_postwork_inspections.sql</strong>.</div> : null}
