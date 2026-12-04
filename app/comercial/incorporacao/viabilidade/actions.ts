@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { calculateFeasibility } from "@/lib/commercial/feasibility.mjs";
+import { calculateModel } from "@/lib/commercial/feasibility-model.mjs";
 import { requireCompanyPermission } from "@/lib/workspace";
 
 const BASE = "/comercial/incorporacao/viabilidade";
@@ -336,6 +337,23 @@ export async function approveAndConvertFeasibilityStudy(formData: FormData) {
   const salesVelocities = velocityResult.data ?? [];
   if (!study) go(BASE, "Estudo não localizado.", "error");
   if (study.status !== "draft") go(detail(studyId), "Este estudo já foi concluído.", "error");
+  if (study.model) {
+    // Step-by-step study (model v2): the snapshot comes from its own calculator.
+    const modelResult = calculateModel(study.model);
+    if (modelResult.warnings.length) go(detail(studyId), `Revise antes de aprovar: ${modelResult.warnings[0]}`, "error");
+    const m = modelResult.metrics;
+    if (m.available_units <= 0 || m.available_vgv <= 0) go(detail(studyId), "O estudo precisa ter unidades comercializáveis e VGV disponível.", "error");
+    if (m.built_area_m2 <= 0 || m.construction_cost <= 0) go(detail(studyId), "Informe áreas e custos de obra antes de aprovar.", "error");
+    const { error: modelSnapshotError } = await supabase.from("commercial_feasibility_studies").update({
+      approved_metrics: m, approved_cashflow: modelResult.cashflow, updated_at: new Date().toISOString(),
+    }).eq("id", studyId).eq("company_id", companyId).eq("status", "draft");
+    if (modelSnapshotError) go(detail(studyId), modelSnapshotError.message, "error");
+    const { data: converted, error: convertError } = await supabase.rpc("commercial_convert_feasibility_study", { p_study_id: studyId });
+    if (convertError) go(detail(studyId), convertError.message, "error");
+    revalidatePath(BASE); revalidatePath("/empreendimentos"); revalidatePath("/comercial/incorporacao");
+    const createdProject = (converted as { project_id?: string } | null)?.project_id;
+    go(detail(studyId), createdProject ? "Estudo aprovado. Empreendimento criado em Planejamento." : "Estudo aprovado e convertido em empreendimento.");
+  }
   if (!unitTypes.length) go(detail(studyId), "Inclua ao menos uma tipologia antes de aprovar.", "error");
   if (!salesVelocities.length) go(detail(studyId), "Inclua ao menos uma velocidade de vendas antes de aprovar.", "error");
   const result = calculateFeasibility(study, unitTypes, { constructionAreas, salesVelocities });

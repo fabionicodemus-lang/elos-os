@@ -39,7 +39,7 @@ export default async function FeasibilityListPage({ searchParams }: { searchPara
     {error ? <div className="auth-message error workspace-message">A migration de viabilidade precisa estar aplicada antes de usar esta tela.</div> : null}
 
     <section className="feasibility-card">
-      <div className="feasibility-section-title"><div><span>Nova oportunidade</span><h2>Criar estudo</h2></div><p>Comece com o terreno; as premissas econômicas são preenchidas na próxima tela.</p></div>
+      <div className="feasibility-section-title"><div><span>Nova oportunidade</span><h2>Criar estudo</h2></div><p>Preencha produto, permutas, preços, custo de obra e despesas em etapas, vendo o resultado na hora.</p></div>
       <p>Preencha o estudo neste módulo ou envie o documento à Elos IA para abrir o mesmo formulário já preenchido.</p>
       <Link className="elos-button primary" href="/comercial/incorporacao/viabilidade/novo">Criar estudo de viabilidade</Link>
     </section>
