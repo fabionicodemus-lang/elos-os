@@ -1,3 +1,4 @@
+import {NativeDocumentSource} from '@/components/native-document-source';
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { compatibleService } from "@/lib/preconstruction/service-identity.mjs";
 import { Fragment } from "react";
@@ -16,6 +17,7 @@ import {
 import { BudgetRevisionDialogs } from "./budget-revision-dialogs";
 
 type Budget = {
+  source_system: string; source_id: string | null;
   id: string;
   code: string;
   name: string;
@@ -120,7 +122,7 @@ export default async function BudgetDetailPage({
 
   let budgetQuery = supabase
     .from("engineering_budgets")
-    .select("id, code, name, version, status, reference_date, area_m2, notes, is_base, base_set_at, updated_at")
+    .select("id, code, name, version, status, reference_date, area_m2, notes, is_base, base_set_at, updated_at, source_system, source_id")
     .eq("id", budgetId)
     .eq("company_id", companyId);
   let groupsQuery = supabase
@@ -291,6 +293,7 @@ export default async function BudgetDetailPage({
         </>
       }
     >
+      {budget.source_system==='elos_os'&&budget.source_id?.startsWith('native:')?<NativeDocumentSource supabase={supabase} companyId={companyId} proposalId={budget.source_id.slice(7)}/>:null}
       {queryParams.success ? <div className="auth-message success workspace-message">{queryParams.success}</div> : null}
       {queryParams.error ? <div className="auth-message error workspace-message">{queryParams.error}</div> : null}
       {budget.status === "approved" && canManage ? (

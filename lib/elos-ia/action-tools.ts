@@ -1,10 +1,11 @@
 import {saleActionProperties,prepareSale} from './sale-action-tool';
+import {budgetActionProperties,prepareBudget} from './budget-action-tool';
 import { feasibilityActionProperties, prepareFeasibility } from "./feasibility-action-tool";
 import type { ElosIaPersonaKey } from "./personas";
 import type { ElosIaToolContext } from "./tools";
 import { allocateSharedAmount, buildMeasurementPreview, matchUniqueCandidate } from "./action-utils.mjs";
 
-export type ElosIaActionToolName = "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda";
+export type ElosIaActionToolName = "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda" | "preparar_orcamento_obra";
 export type ElosIaActionToolContext = ElosIaToolContext & {
   userId:string;
   turnId:string;
@@ -30,7 +31,6 @@ function nullableText(value:unknown){const valueText=text(value);return valueTex
 function num(value:unknown,fallback=0){const parsed=Number(value??fallback);return Number.isFinite(parsed)?parsed:fallback;}
 function nullableInt(value:unknown){if(value==null||value==="")return null;const parsed=Number(value);return Number.isInteger(parsed)?parsed:null;}
 function date(value:unknown){const raw=text(value);return /^\d{4}-\d{2}-\d{2}$/.test(raw)?raw:null;}
-function money(value:number){return Math.round(value*100)/100;}
 
 function projectLabel(project:{code:string|null;name:string}){return [project.code,project.name].filter(Boolean).join(" · ");}
 function resolveProject(context:ElosIaActionToolContext,raw:unknown){
@@ -78,8 +78,8 @@ const nullableInteger={type:["integer","null"]};
 
 const QUOTE_ITEM_SCHEMA=strictObject({
   item:{type:"string",description:"Código ou descrição do item exatamente como aparece na proposta do fornecedor."},
-  quantidade:{type:["number","null"],description:"Quantidade ofertada. Use null quando a proposta atende exatamente toda a quantidade da cotação."},
-  preco_unitario:{type:"number",description:"Preço unitário bruto do item."},
+  quantidade:{type:["number","null"],description:"Quantidade ofertada no documento; null se ausente, nunca copie a quantidade solicitada."},
+  preco_unitario:{type:["number","null"],description:"Preço unitário bruto do item; null se ausente."},
   desconto_percentual:{type:["number","null"],description:"Desconto percentual do item; null quando não informado."},
   imposto_percentual:{type:["number","null"],description:"Imposto acrescido ao item; null quando não informado."},
   marca:{type:["string","null"]},fabricante:{type:["string","null"]},
@@ -103,80 +103,44 @@ type ContractItem={id:string;service_code:string;service_name:string;location_na
 
 async function prepareSupplierQuote(context:ElosIaActionToolContext,args:ToolArgs):Promise<ToolResult>{
   const project=resolveProject(context,args.obra);
-  const quoteResult=await context.supabase.from("procurement_material_quotations")
-    .select("id,quotation_number,title,status,award_mode")
-    .eq("company_id",context.companyId).eq("project_id",project.id).eq("status","collecting").order("created_at",{ascending:false});
-  if(quoteResult.error)throw new ActionToolError(quoteResult.error.message);
-  const quotes=(quoteResult.data??[]) as QuoteRow[];
-  const requestedQuote=text(args.cotacao);
-  let quote:QuoteRow|null=null;
-  if(!requestedQuote&&quotes.length===1)quote=quotes[0];
-  else{
-    const match=matchUniqueCandidate(requestedQuote,quotes,(row)=>[row.quotation_number,row.title,`${row.quotation_number} ${row.title}`]);
-    quote=match.match;
-    if(!quote)throw new ActionToolError(match.reason==="ambiguous"?`Mais de uma cotação em coleta combina com "${requestedQuote}".`:`Não encontrei uma cotação em coleta que combine com "${requestedQuote}".`);
-  }
-
-  const [supplierResult,itemResult]=await Promise.all([
-    context.supabase.from("procurement_material_quotation_suppliers").select("supplier_id,supplier_name,status").eq("quotation_id",quote.id),
-    context.supabase.from("procurement_material_quotation_items").select("id,input_code,input_name,unit_snapshot,quantity_to_quote").eq("quotation_id",quote.id).order("sort_order"),
-  ]);
-  if(supplierResult.error||itemResult.error)throw new ActionToolError(supplierResult.error?.message||itemResult.error?.message||"Falha ao ler a cotação.");
-  const suppliers=(supplierResult.data??[]) as QuoteSupplier[];
-  const requestedSupplier=text(args.fornecedor);
-  let supplier:QuoteSupplier|null=null;
-  if(!requestedSupplier&&suppliers.length===1)supplier=suppliers[0];
-  else{
-    const match=matchUniqueCandidate(requestedSupplier,suppliers,(row)=>[row.supplier_name]);
-    supplier=match.match;
-    if(!supplier)throw new ActionToolError(match.reason==="ambiguous"?`Mais de um fornecedor convidado combina com "${requestedSupplier}".`:`O fornecedor "${requestedSupplier}" não está entre os convidados desta cotação.`);
-  }
-
-  const quoteItems=(itemResult.data??[]) as QuoteItem[];
+  const quotesResult=await context.supabase.from('procurement_material_quotations').select('id,quotation_number,title,status,award_mode').eq('company_id',context.companyId).eq('project_id',project.id).eq('status','collecting').order('created_at',{ascending:false});
+  if(quotesResult.error)throw new ActionToolError(quotesResult.error.message);
+  const quotes=(quotesResult.data??[]) as QuoteRow[],requested=text(args.cotacao);
+  const quote=!requested&&quotes.length===1?quotes[0]:matchUniqueCandidate(requested,quotes,row=>[row.quotation_number,row.title]).match;
+  const [suppliersResult,itemsResult]=quote?await Promise.all([
+    context.supabase.from('procurement_material_quotation_suppliers').select('supplier_id,supplier_name,status').eq('company_id',context.companyId).eq('project_id',project.id).eq('quotation_id',quote.id),
+    context.supabase.from('procurement_material_quotation_items').select('id,input_code,input_name,unit_snapshot,quantity_to_quote').eq('company_id',context.companyId).eq('project_id',project.id).eq('quotation_id',quote.id).order('sort_order'),
+  ]):[{data:[],error:null},{data:[],error:null}];
+  if(suppliersResult.error||itemsResult.error)throw new ActionToolError(suppliersResult.error?.message||itemsResult.error?.message);
+  const suppliers=(suppliersResult.data??[]) as QuoteSupplier[],quoteItems=(itemsResult.data??[]) as QuoteItem[];
+  // No unnamed supplier is inferred merely because only one was invited.
+  const supplier=matchUniqueCandidate(text(args.fornecedor),suppliers,row=>[row.supplier_name]).match;
   const extracted=Array.isArray(args.itens)?args.itens as Array<Record<string,unknown>>:[];
-  if(!extracted.length)throw new ActionToolError("Não encontrei itens com preço no documento/texto enviado.");
-  const seen=new Set<string>();
-  const prepared=extracted.map((raw)=>{
-    const requested=text(raw.item);
-    const match=matchUniqueCandidate(requested,quoteItems,(row)=>[row.input_code,row.input_name,`${row.input_code} ${row.input_name}`]);
-    if(!match.match)throw new ActionToolError(match.reason==="ambiguous"?`O item "${requested}" é ambíguo na cotação. Informe o código exato.`:`O item "${requested}" não existe nesta cotação.`);
-    const item=match.match;
-    if(seen.has(item.id))throw new ActionToolError(`O item ${item.input_code} apareceu mais de uma vez no documento. Consolide a quantidade/preço antes de lançar.`);
-    seen.add(item.id);
-    const quantity=raw.quantidade==null?num(item.quantity_to_quote):num(raw.quantidade);
-    const unitPrice=num(raw.preco_unitario);
-    if(quantity<=0||unitPrice<=0)throw new ActionToolError(`Revise quantidade e preço do item ${item.input_code}.`);
-    if(quantity>num(item.quantity_to_quote)+0.000001)throw new ActionToolError(`A quantidade ofertada de ${item.input_code} (${quantity}) supera a quantidade da cotação (${item.quantity_to_quote}).`);
-    const discount=Math.min(100,Math.max(0,num(raw.desconto_percentual)));
-    const tax=Math.min(100,Math.max(0,num(raw.imposto_percentual)));
-    const subtotal=quantity*unitPrice*(1-discount/100)*(1+tax/100);
-    return {raw,item,quantity,unitPrice,discount,tax,subtotal};
-  });
-  const freightTotal=Math.max(0,num(args.frete_total));
-  const otherTotal=Math.max(0,num(args.outros_custos_total));
-  const freightParts=allocateSharedAmount(freightTotal,prepared.map((row)=>row.subtotal));
-  const otherParts=allocateSharedAmount(otherTotal,prepared.map((row)=>row.subtotal));
-  const rpcItems=prepared.map((row,index)=>({
-    quotation_item_id:row.item.id,quantity_offered:row.quantity,unit_price:row.unitPrice,
-    discount_percent:row.discount,tax_percent:row.tax,freight_amount:freightParts[index],other_cost_amount:otherParts[index],
-    brand:nullableText(row.raw.marca),manufacturer:nullableText(row.raw.fabricante),delivery_days:nullableInt(row.raw.prazo_entrega_dias),
-    meets_specification:row.raw.atende_especificacao===true,
-    technical_notes:nullableText(row.raw.observacoes_tecnicas),
+  if(!extracted.length||extracted.length>1000)throw new ActionToolError('Informe de 1 a 1.000 itens da proposta.');
+  const nullableNumeric=(v:unknown)=>v==null||v===''?null:num(v);
+  const rows=extracted.map(raw=>({
+    quotation_item_id:matchUniqueCandidate(text(raw.item),quoteItems,row=>[row.input_code,row.input_name,`${row.input_code} ${row.input_name}`]).match?.id??'',
+    item_name:text(raw.item),quantity_offered:nullableNumeric(raw.quantidade),unit_price:nullableNumeric(raw.preco_unitario),
+    discount_percent:nullableNumeric(raw.desconto_percentual),tax_percent:nullableNumeric(raw.imposto_percentual),
+    brand:nullableText(raw.marca),manufacturer:nullableText(raw.fabricante),delivery_days:nullableInt(raw.prazo_entrega_dias),
+    meets_specification:raw.atende_especificacao===true,technical_notes:nullableText(raw.observacoes_tecnicas),
   }));
-  const previewItems=prepared.map((row,index)=>{
-    const total=money(row.subtotal+freightParts[index]+otherParts[index]);
-    return {id:row.item.id,code:row.item.input_code,name:row.item.input_name,unit:row.item.unit_snapshot,quantityToQuote:num(row.item.quantity_to_quote),quantity:row.quantity,unitPrice:row.unitPrice,discountPercent:row.discount,taxPercent:row.tax,freight:freightParts[index],otherCost:otherParts[index],deliveredUnitCost:money(total/row.quantity),total,brand:nullableText(row.raw.marca),deliveryDays:nullableInt(row.raw.prazo_entrega_dias),meetsSpecification:row.raw.atende_especificacao===true};
-  });
-  const total=money(previewItems.reduce((sum,row)=>sum+row.total,0));
+  const weights=rows.map(r=>Math.max(0,Number(r.quantity_offered)*Number(r.unit_price)*(1-Number(r.discount_percent)/100)*(1+Number(r.tax_percent)/100)));
+  const freight=allocateSharedAmount(Math.max(0,num(args.frete_total)),weights),other=allocateSharedAmount(Math.max(0,num(args.outros_custos_total)),weights);
+  const items=rows.map((r,i)=>({...r,freight_amount:freight[i],other_cost_amount:other[i]}));
+  const warnings:string[]=[];
+  if(!quote)warnings.push('Selecione a cotação que receberá esta proposta.');
+  if(!supplier)warnings.push('Selecione o fornecedor convidado correspondente ao documento.');
+  if(items.some(r=>!r.quotation_item_id||r.quantity_offered==null||r.unit_price==null))warnings.push('Complete os vínculos, quantidades e preços pendentes no formulário.');
+  if(num(args.frete_total)||num(args.outros_custos_total))warnings.push('Frete e outros custos foram rateados entre os itens; confira a distribuição.');
   const sourceFile=resolveSourceFile(context,args.arquivo_origem);
-  const payload={
-    quotationId:quote.id,supplierId:supplier.supplier_id,
-    proposalNumber:nullableText(args.numero_proposta),proposalDate:date(args.data_proposta),validityDate:date(args.validade),
-    paymentTerms:nullableText(args.condicao_pagamento),deliveryDays:nullableInt(args.prazo_entrega_dias),freightTerms:nullableText(args.condicao_frete),warrantyTerms:nullableText(args.garantia),notes:nullableText(args.observacoes),items:rpcItems,
-  };
-  const preview={kind:"procurement_supplier_offer",blocked:false,project:{id:project.id,label:projectLabel(project)},quotation:{id:quote.id,number:quote.quotation_number,title:quote.title},supplier:{id:supplier.supplier_id,name:supplier.supplier_name},sourceFile,proposalNumber:payload.proposalNumber,proposalDate:payload.proposalDate,validityDate:payload.validityDate,paymentTerms:payload.paymentTerms,deliveryDays:payload.deliveryDays,freightTerms:payload.freightTerms,items:previewItems,freightTotal,otherTotal,total};
-  const proposal=await createProposal(context,{projectId:project.id,actionType:"procurement_supplier_offer",title:`Proposta · ${supplier.supplier_name}`,summary:`${quote.quotation_number} · ${previewItems.length} item(ns) · total ${total.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}`,payload,preview,sourceFile});
-  return {acao_preparada:true,action_id:proposal.id,titulo:proposal.title,resumo:proposal.summary,total,arquivo_origem:sourceFile,aviso:proposal.attachmentWarning??null,instrucao:"Mostre ao usuário que a proposta foi preparada e que ele deve revisar o cartão antes de lançar. Não diga que já foi gravada na cotação."};
+  const payload={quotationId:quote?.id??null,supplierId:supplier?.supplier_id??null,supplierName:text(args.fornecedor),quotationName:requested,
+    proposalNumber:nullableText(args.numero_proposta),proposalDate:date(args.data_proposta),validityDate:date(args.validade),paymentTerms:nullableText(args.condicao_pagamento),deliveryDays:nullableInt(args.prazo_entrega_dias),freightTerms:nullableText(args.condicao_frete),warrantyTerms:nullableText(args.garantia),notes:nullableText(args.observacoes),items};
+  const total=weights.reduce((sum,v)=>sum+v,0)+num(args.frete_total)+num(args.outros_custos_total);
+  const preview={kind:'procurement_supplier_offer',project:{id:project.id,label:projectLabel(project)},quotation:{id:quote?.id,number:quote?.quotation_number,title:quote?.title??requested},supplier:{id:supplier?.supplier_id,name:supplier?.supplier_name??text(args.fornecedor)},sourceFile,warnings,total,
+    items:items.map((r,i)=>({id:i,name:r.item_name,quantity:r.quantity_offered,unitPrice:r.unit_price,freight:r.freight_amount,otherCost:r.other_cost_amount,total:r.quantity_offered==null||r.unit_price==null?null:weights[i]+r.freight_amount+r.other_cost_amount}))};
+  const proposal=await createProposal(context,{projectId:project.id,actionType:'procurement_supplier_offer',title:`Proposta · ${text(args.fornecedor)||'Conferir fornecedor'}`,summary:`${items.length} itens extraídos para revisar na cotação.`,payload,preview,sourceFile});
+  return {acao_preparada:true,action_id:proposal.id,avisos:[...warnings,...(proposal.attachmentWarning?[proposal.attachmentWarning]:[])],instrucao:'O formulário normal da proposta será aberto preenchido. Resolva vínculos e campos ausentes ali. Nenhuma proposta foi gravada na cotação nem compra aprovada.'};
 }
 
 async function prepareContractMeasurement(context:ElosIaActionToolContext,args:ToolArgs):Promise<ToolResult>{
@@ -211,13 +175,14 @@ async function prepareContractMeasurement(context:ElosIaActionToolContext,args:T
 }
 
 const ACTIONS:ActionDefinition[]=[
+ {name:'preparar_orcamento_obra',label:'Preparar orçamento de obra',permissions:['budgets.manage'],description:'Extrai orçamento executivo/analítico de obra em planilha, PDF, foto ou texto e preenche a criação normal de revisão do orçamento para conferência. Preserve todos os grupos, itens, quantidades, custos unitários MAT/MO/equipamentos/outros, BDI, totais e fontes. Não use para estudo de viabilidade nem proposta de fornecedor. Não aprova nem substitui orçamento base.',properties:budgetActionProperties,run:prepareBudget},
  {name:"preparar_venda",label:"Preparar venda",permissions:["sales.manage","receivables.manage"],description:"Extrai contrato de venda e abre o formulário normal de Nova venda para revisão humana. Preencha compradores, todas as unidades, condições, correção, juros e cada parcela. Não grava a venda nem emite boletos. Dados ausentes ficam null. Use quando pedirem importar/cadastrar contrato de venda.",properties:saleActionProperties,run:prepareSale},
   {name:"preparar_estudo_viabilidade",label:"Preparar estudo de viabilidade",permissions:["commercial.incorporation.manage"],description:"Lê estudo de viabilidade anexado ou descrito e prepara uma página editável para confirmação humana. Use sempre que pedirem importar/lançar viabilidade. Não exige baseline aprovado, orçamento, preços ou unidades cadastradas. Extraia fatos do documento; campos ausentes ficam null, divergências viram avisos. Não aprova o estudo, não cria empreendimento nem substitui baseline.",properties:feasibilityActionProperties,run:prepareFeasibility},
   {
     name:"preparar_cotacao_fornecedor",label:"Preparar proposta de fornecedor",permissions:["procurement.quotations.manage"],
     description:"Prepara, mas NÃO lança ainda, uma proposta de fornecedor dentro de uma cotação de materiais em coleta. Use quando o usuário enviar orçamento em PDF, foto, planilha ou texto. Faça um chamado por fornecedor. Nunca invente item, preço, quantidade, condição ou fornecedor; use null quando um campo opcional não estiver no documento.",
     properties:{
-      obra:{...nullableString,description:"Nome/código da obra; null usa a obra ativa."},cotacao:{...nullableString,description:"Número ou título da cotação; null somente se houver uma única cotação em coleta."},fornecedor:{...nullableString,description:"Fornecedor identificado no documento; null somente se houver um único convidado."},arquivo_origem:{...nullableString,description:"Nome exato do PDF/foto/planilha usado para esta proposta; null se a origem for somente texto."},
+      obra:{...nullableString,description:"Nome/código da obra; null usa a obra ativa."},cotacao:{...nullableString,description:"Número ou título da cotação; null se não identificado; a escolha pode ser feita no formulário."},fornecedor:{...nullableString,description:"Fornecedor identificado no documento; null se não identificado no documento."},arquivo_origem:{...nullableString,description:"Nome exato do PDF/foto/planilha usado para esta proposta; null se a origem for somente texto."},
       numero_proposta:{...nullableString},data_proposta:{...nullableString,description:"AAAA-MM-DD ou null."},validade:{...nullableString,description:"AAAA-MM-DD ou null."},condicao_pagamento:{...nullableString},prazo_entrega_dias:{...nullableInteger},condicao_frete:{...nullableString},garantia:{...nullableString},observacoes:{...nullableString},frete_total:{...nullableNumber,description:"Frete total do documento; será rateado entre itens. null se não informado/embutido."},outros_custos_total:{...nullableNumber},itens:{type:"array",items:QUOTE_ITEM_SCHEMA,minItems:1},
     },run:prepareSupplierQuote,
   },
@@ -233,8 +198,8 @@ const BY_NAME=new Map(ACTIONS.map((tool)=>[tool.name,tool]));
 
 export function elosIaActionToolsForPersona(persona:ElosIaPersonaKey):ElosIaActionToolName[]{
   if(persona==="clientes")return [];
-  if(persona==="financeiro")return ["preparar_cotacao_fornecedor","preparar_estudo_viabilidade","preparar_venda"];
-  return ["preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade","preparar_venda"];
+  if(persona==="financeiro")return ["preparar_cotacao_fornecedor","preparar_estudo_viabilidade","preparar_venda","preparar_orcamento_obra"];
+  return ["preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade","preparar_venda","preparar_orcamento_obra"];
 }
 export function elosIaActionToolLabel(name:string){return BY_NAME.get(name as ElosIaActionToolName)?.label??name;}
 export function elosIaActionToolPermissions(name:ElosIaActionToolName){return BY_NAME.get(name)?.permissions??[];}

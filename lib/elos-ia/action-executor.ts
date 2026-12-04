@@ -83,7 +83,7 @@ export async function loadElosIaActionProposal(supabase:SupabaseClientLike,compa
 export async function executeElosIaActionProposal(input:{supabase:SupabaseClientLike;companyId:string;proposalId:string}){
   const proposal=await loadElosIaActionProposal(input.supabase,input.companyId,input.proposalId);
   if(!proposal)throw new Error("A ação preparada não foi encontrada ou você não possui acesso.");
-  if(["commercial_feasibility_import","execution_contract_measurement","commercial_sale_create"].includes(proposal.action_type))throw new Error("Abra o formulário do módulo para conferir os campos e salvar o cadastro.");
+  if(["commercial_feasibility_import","execution_contract_measurement","commercial_sale_create","engineering_budget_create","procurement_supplier_offer"].includes(proposal.action_type))throw new Error("Abra o formulário do módulo para conferir os campos e salvar o cadastro.");
   const rpc=proposal.action_type==="execution_schedule_update"?"ai_execute_schedule_action_proposal":"ai_execute_action_proposal";
   const executed=await input.supabase.rpc(rpc,{p_proposal_id:proposal.id});
   if(executed.error)throw new Error(executed.error.message);

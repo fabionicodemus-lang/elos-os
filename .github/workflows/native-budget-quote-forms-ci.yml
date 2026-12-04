@@ -1,0 +1,49 @@
+name: Native budget and supplier forms
+on:
+  pull_request:
+    paths:
+      - 'app/engenharia/orcamentos/**'
+      - 'app/suprimentos/orcamentos-materiais/**'
+      - 'lib/elos-ia/**'
+      - 'tests/preconstruction/native-budget-quote-db.test.mjs'
+      - 'supabase/migrations/*native_budget_quote_forms.sql'
+      - '.github/workflows/native-budget-quote-forms-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*native_budget_quote_forms.sql'
+      - '.github/workflows/native-budget-quote-forms-ci.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-concurrency=1 lib/elos-ia/*test.mjs tests/preconstruction/*.test.mjs tests/commercial/native-document-forms-db.test.mjs
+      - run: npx tsc --noEmit
+      - run: npx eslint app/engenharia/orcamentos/nova app/suprimentos/orcamentos-materiais lib/elos-ia/action-tools.ts lib/elos-ia/budget* lib/elos-ia/native*
+  migrate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: native-document-forms-database-migration
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Install native budget and quotation transactions
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          : "${SUPABASE_DB_URL:?SUPABASE_DB_URL não configurada}"
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261204190016_native_budget_quote_forms.sql
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c "select proname from pg_proc where proname in ('engineering_create_native_budget','ai_save_native_supplier_offer');"

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireCompanyPermission } from "@/lib/workspace";
+import {copyOfficialDocuments,loadElosIaActionProposal} from '@/lib/elos-ia/action-executor';
 
 const PATH = "/suprimentos/orcamentos-materiais";
 
@@ -24,6 +25,20 @@ function refresh() {
   revalidatePath(PATH);
   revalidatePath("/execucao/solicitacoes-materiais");
   revalidatePath("/dashboard");
+}
+
+export async function saveNativeSupplierOffer(_state:{error:string|null},formData:FormData):Promise<{error:string|null}>{
+  const {supabase,companyId}=await requireCompanyPermission('procurement.quotations.manage');
+  const proposalId=text(formData,'proposal_id');
+  if(!/^[0-9a-f-]{36}$/i.test(proposalId))return {error:'Documento preparado inválido.'};
+  const proposal=await loadElosIaActionProposal(supabase,companyId,proposalId);
+  if(!proposal||proposal.action_type!=='procurement_supplier_offer')return {error:'Proposta não encontrada nesta construtora.'};
+  const reviewed={quotationId:text(formData,'quotation_id'),supplierId:text(formData,'supplier_id'),proposalNumber:optional(formData,'proposal_number'),proposalDate:optional(formData,'proposal_date'),validityDate:optional(formData,'validity_date'),paymentTerms:optional(formData,'payment_terms'),deliveryDays:integerValue(formData,'delivery_days'),freightTerms:optional(formData,'freight_terms'),warrantyTerms:optional(formData,'warranty_terms'),notes:optional(formData,'notes'),items:jsonArray(formData,'items_json'),expectedOfferUpdatedAt:optional(formData,'expected_offer_updated_at'),replaceExisting:text(formData,'replace_existing')==='on'};
+  const {data,error}=await supabase.rpc('ai_save_native_supplier_offer',{p_company:companyId,p_proposal:proposal.id,p_reviewed:reviewed});
+  if(error||!data?.quotation_id)return {error:error?.message??'Não foi possível salvar a proposta.'};
+  const warnings=await copyOfficialDocuments(supabase,proposal,data);
+  refresh();revalidatePath('/elos-ia/acoes');
+  redirect(`${PATH}?proposta_ia=${proposal.id}&success=${encodeURIComponent(['Proposta registrada. Confira o mapa comparativo.',...warnings].join(' '))}`);
 }
 
 export async function saveMaterialQuotation(formData: FormData) {
