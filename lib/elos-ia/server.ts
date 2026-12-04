@@ -1,7 +1,7 @@
 import { REPORT_TOOL, reportToolSchemas, reportInstructions, generateFinancialReport } from "./report-tool";
 import { isFinancialReportRequest, type ReportCard } from "@/lib/reports/catalog.mjs";
 // Elos IA — orquestração de uma pergunta (somente servidor).
-import { isFeasibilityImportRequest, isFeasibilitySpreadsheetImportCandidate } from "./feasibility-import.mjs";
+import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
 import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS, FEASIBILITY_EXTRACTION_INSTRUCTIONS } from "./feasibility-chat.mjs";
 import { isFeasibilitySpreadsheet, readFeasibilityWorkbook, enrichFeasibilityFromWorkbook, MAX_FEASIBILITY_WORKBOOK_CHARS, type FeasibilityWorkbook } from "./feasibility-workbook.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
@@ -176,7 +176,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const routingQuestion=input.routingQuestion??question;
   let feasibilityRequest=reread||isFeasibilityImportRequest(routingQuestion,actionContext.attachmentNames,question);
   const workbooks=new Map<string,FeasibilityWorkbook>();
-  if(feasibilityRequest||isFeasibilitySpreadsheetImportCandidate(routingQuestion,actionContext.attachmentNames)){
+  if(feasibilityRequest||registeredAttachments.some(file=>isFeasibilitySpreadsheet(file.fileName))){
     try{
       for(const file of registeredAttachments.filter(file=>isFeasibilitySpreadsheet(file.fileName))){
         const downloaded=await workspace.supabase.storage.from(ELOS_IA_ATTACHMENT_BUCKET).download(file.path);
@@ -195,7 +195,8 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     tools=tools.filter(tool=>tool.name==="preparar_estudo_viabilidade");
     if([...workbooks.values()].some(book=>!book.cellCount||book.tooLarge)||[...workbooks.values()].reduce((n,book)=>n+book.text.length,0)>MAX_FEASIBILITY_WORKBOOK_CHARS)return {ok:false,status:400,error:'A planilha está vazia ou contém dados demais para uma análise integral em uma única importação. Envie uma cópia somente com as abas relevantes ao estudo (sem alterar o conteúdo delas). Nenhum estudo parcial foi criado.'};
   }
-  const spreadsheetTexts=feasibilityRequest?new Map([...workbooks].map(([id,book])=>[id,book.text])):new Map<string,string>();
+  if(!feasibilityRequest&&([...workbooks.values()].some(book=>!book.cellCount||book.tooLarge)||[...workbooks.values()].reduce((n,book)=>n+book.text.length,0)>MAX_FEASIBILITY_WORKBOOK_CHARS))return {ok:false,status:400,error:'A planilha está vazia ou supera o limite de leitura integral. Envie as abas relevantes ao cadastro. Nenhum cadastro foi criado.'};
+  const spreadsheetTexts=new Map([...workbooks].map(([id,book])=>[id,book.text]));
   const userContent=elosIaAttachmentContent(question,registeredAttachments,spreadsheetTexts);
 
   const observations: ElosIaToolObservation[] = [];

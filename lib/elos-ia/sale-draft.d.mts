@@ -1,0 +1,9 @@
+export type SaleBuyer={client_id:string;name:string;tax_id:string;person_type:string;email:string;phone:string;address:string;city:string;state:string;role:string;ownership_percent:number|null;create_new:boolean};
+export type SaleUnit={unit_id:string;code:string;allocated_amount:number|null};
+export type SaleInstallment={description:string;category:string;due_date:string;amount:number|null;interest_rate_monthly:number|null;notes:string};
+export type SaleAdjustment={mode:string;base_month:string;keys_month:string;pre_index_id:string;post_index_id:string;pre_index:string;post_index:string;pre_interval:number|null;post_interval:number|null;pre_lag:number|null;post_lag:number|null;start_month:number|null;limit_rule:string;reason:string};
+export type SaleDraft={number:string;contract_number:string;sale_date:string;total_amount:number|null;commission_pct:number|null;broker_name:string;notes:string;buyers:SaleBuyer[];units:SaleUnit[];installments:SaleInstallment[];adjustment:SaleAdjustment;warnings:string[]};
+export const saleCategories:Record<string,string>;
+export function normalizeSaleDraft(raw?:unknown):SaleDraft;
+export function exactUniqueFact(value:unknown,candidates:Record<string,unknown>[],keys:string[]):string;
+export function expandInstallmentSeries(series:Record<string,unknown>):Record<string,unknown>[];

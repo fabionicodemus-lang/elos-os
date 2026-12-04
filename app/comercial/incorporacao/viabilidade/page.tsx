@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
-import { createFeasibilityStudy } from "./actions";
 import { DeleteStudyButton } from "./delete-study-button";
 import "./feasibility.css";
 
@@ -41,13 +40,8 @@ export default async function FeasibilityListPage({ searchParams }: { searchPara
 
     <section className="feasibility-card">
       <div className="feasibility-section-title"><div><span>Nova oportunidade</span><h2>Criar estudo</h2></div><p>Comece com o terreno; as premissas econômicas são preenchidas na próxima tela.</p></div>
-      <form action={createFeasibilityStudy} className="feasibility-form">
-        <label className="span-2">Nome do empreendimento<input name="name" required placeholder="Ex.: Tom Jobim" /></label>
-        <label>Código<input name="code" placeholder="TJ" /></label>
-        <label>Cidade<input name="city" /></label>
-        <label>UF<input name="state" maxLength={2} placeholder="SC" /></label>
-        <div className="span-4 feasibility-actions"><button className="feasibility-primary" type="submit">Criar estudo de viabilidade</button></div>
-      </form>
+      <p>Preencha o estudo neste módulo ou envie o documento à Elos IA para abrir o mesmo formulário já preenchido.</p>
+      <Link className="elos-button primary" href="/comercial/incorporacao/viabilidade/novo">Criar estudo de viabilidade</Link>
     </section>
 
     <section className="registry-table-panel feasibility-section">

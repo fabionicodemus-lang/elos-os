@@ -1,0 +1,53 @@
+name: Native document forms
+on:
+  pull_request:
+    paths:
+      - 'app/comercial/incorporacao/viabilidade/**'
+      - 'app/comercial/vendas/**'
+      - 'app/execucao/medicoes-contratos/**'
+      - 'app/elos-ia/**'
+      - 'lib/elos-ia/**'
+      - 'components/native-document-source.tsx'
+      - 'components/global-elos-ia-drawer.tsx'
+      - 'tests/commercial/native-document-forms-db.test.mjs'
+      - 'supabase/migrations/*native_document_forms.sql'
+      - '.github/workflows/native-document-forms-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*native_document_forms.sql'
+      - '.github/workflows/native-document-forms-ci.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-concurrency=1 tests/commercial/*.test.mjs lib/elos-ia/*test.mjs tests/finance/contract-adjustment*.test.mjs
+      - run: npx tsc --noEmit
+      - run: npx eslint app/comercial/incorporacao/viabilidade app/comercial/vendas/nova app/execucao/medicoes-contratos lib/elos-ia/native* lib/elos-ia/sale-* lib/elos-ia/action-tools.ts components/native-document-source.tsx
+  migrate:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: native-document-forms-database-migration
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Install native form transactions
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGSSLMODE: require
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          : "${SUPABASE_DB_URL:?SUPABASE_DB_URL não configurada}"
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261204173248_native_document_forms.sql
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c "select proname from pg_proc where proname in ('commercial_create_native_sale','commercial_save_feasibility_draft','ai_save_native_measurement');"
