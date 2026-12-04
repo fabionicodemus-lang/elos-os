@@ -9,3 +9,4 @@ export function plural(count: number, one: string, many: string): string;
 export function formatTaxId(value: string | null | undefined): string;
 export function reportFileName(...parts: (string | number | null | undefined | (string | number | null | undefined)[])[]): string;
 export function todayInBrazil(date?: Date): string;
+export function shortValue(value: number | null | undefined, options?: { currency?: boolean }): string;

@@ -54,6 +54,8 @@ export const SERIES_COLORS: string[];
 export function formatValue(value: number | null | undefined, format?: 'money' | 'percent' | 'number'): string;
 export function cellText(cell: Cell): string;
 export function chartScale(values: (number | null | undefined)[], options?: { percent?: boolean }): { min: number; max: number; ticks: number[]; y: (value: number, height: number) => number };
+export function columnValues(block: { values: number[][]; line?: { values: number[] } }): number[];
+export function barLabel(value: number, format?: 'money' | 'percent' | 'number', options?: { currency?: boolean }): string;
 export function tickLabel(value: number, format?: 'money' | 'percent' | 'number'): string;
 export function financialReportToSpec(report: import('./financial.mjs').FinancialReport, options: { scope: string; fileName: string }): ReportSpec;
 export function percent(value: number | null | undefined, digits?: number): string;

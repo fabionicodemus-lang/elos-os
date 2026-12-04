@@ -1,5 +1,5 @@
 import type { Block, Cell, ReportBranding, ReportSpec, TableRow } from "@/lib/reports/spec.mjs";
-import { SERIES_COLORS, chartScale, formatValue, tickLabel } from "@/lib/reports/spec.mjs";
+import { SERIES_COLORS, barLabel, chartScale, columnValues, tickLabel } from "@/lib/reports/spec.mjs";
 import { dateBR } from "@/lib/reports/format.mjs";
 
 /**
@@ -11,7 +11,7 @@ import { dateBR } from "@/lib/reports/format.mjs";
 export function ReportDocument({ spec, branding }: { spec: ReportSpec; branding: ReportBranding }) {
   const page = spec.orientation === "landscape" ? "rp-landscape" : "rp-portrait";
   const footer = [branding.companyName, branding.projectName, spec.title, `Emitido em ${dateBR(branding.issuedOn)}`, "Elos OS"].filter(Boolean).join(" · ");
-  const marginFont = "font:7pt var(--font-ibm-plex),sans-serif;color:#8a90a0;vertical-align:top;padding-top:3mm";
+  const marginFont = "font:7pt var(--font-ibm-plex),sans-serif;color:#93a6a3;vertical-align:top;padding-top:3mm";
   const pageCss = `@page ${page}{@bottom-left{content:${cssString(footer)};${marginFont}}@bottom-right{content:"Página " counter(page) " de " counter(pages);${marginFont}}}`;
   return <div className={`rp-doc ${page}`} data-report-file={spec.fileName}>
     <style dangerouslySetInnerHTML={{ __html: pageCss }} />
@@ -101,8 +101,8 @@ function ReportBlock({ block, wide }: { block: Block; wide: boolean }) {
         <div className="rp-bars">{block.rows.map(row => <div key={row.label} className="rp-bars-row">
           <span className="rp-bars-label">{row.label}{row.note ? <small>{row.note}</small> : null}</span>
           <span className="rp-bars-tracks">{row.values.map((value, i) => <span key={i} className="rp-bars-track">
-            <i style={{ width: `${(Math.abs(value) / max * 100).toFixed(2)}%`, background: value < 0 ? "#b3412f" : SERIES_COLORS[i] }} />
-            <b>{formatValue(value, block.format)}</b></span>)}</span>
+            <i style={{ width: `${(Math.abs(value) / max * 100).toFixed(2)}%`, background: value < 0 ? "#b8453f" : SERIES_COLORS[i] }} />
+            <b>{barLabel(value, block.format, { currency: true })}</b></span>)}</span>
         </div>)}</div>
       </section>;
     }
@@ -148,9 +148,17 @@ function axisLabels(n: number, max: number) {
   return (i: number) => i % every === 0 ? true : i === n - 1 && (n - 1) % every >= every * 0.6;
 }
 
+/** Value on top of a bar (below when negative); vertical when the bar is too narrow for the text. */
+function BarValue({ label, cx, edge, negative, alert, barW }: { label: string; cx: number; edge: number; negative: boolean; alert: boolean; barW: number }) {
+  const cls = alert ? "rp-svg-value neg" : "rp-svg-value";
+  if (label.length * 7.4 <= barW + 4) return <text x={cx} y={negative ? edge + 13 : edge - 4} textAnchor="middle" className={cls}>{label}</text>;
+  const ty = negative ? edge + 4 : edge - 4;
+  return <text x={cx} y={ty} transform={`rotate(-90 ${cx} ${ty})`} dy="4.3" textAnchor={negative ? "end" : "start"} className={cls}>{label}</text>;
+}
+
 function ColumnsChart({ block, wide }: { block: Extract<Block, { type: "columns" }>; wide: boolean }) {
   const W = wide ? 1400 : 1000, H = 250, top = 10, bottom = 30, left = 74, right = 8, plotH = H - top - bottom, plotW = W - left - right;
-  const scale = chartScale([...block.values.flat(), ...(block.line?.values ?? [])]);
+  const scale = chartScale(columnValues(block));
   const n = Math.max(1, block.labels.length), slot = plotW / n, groupW = slot * 0.72, barW = groupW / Math.max(1, block.series.length);
   const y = (value: number) => top + scale.y(value, plotH);
   const show = axisLabels(n, wide ? 26 : 18);
@@ -159,16 +167,19 @@ function ColumnsChart({ block, wide }: { block: Extract<Block, { type: "columns"
     <div className="rp-chart-legend">{block.series.map((label, i) => <span key={label}><i style={{ background: SERIES_COLORS[i] }} />{label}</span>)}
       {block.line ? <span><i className="line" />{block.line.label}</span> : null}</div>
     <svg className="rp-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={block.title}>
-      {scale.ticks.map(t => <g key={t}><line x1={left} x2={W - right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#c9ced8" : "#eef0f3"} strokeWidth="1" />
+      {scale.ticks.map(t => <g key={t}><line x1={left} x2={W - right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "#b6c6c3" : "#edf1f1"} strokeWidth="1" />
         <text x={left - 6} y={y(t) + 4} textAnchor="end" className="rp-svg-label">{tickLabel(t, block.format)}</text></g>)}
       {block.labels.map((label, i) => <g key={label + i}>
         {block.series.map((_, s) => {
           const value = block.values[s]?.[i] ?? 0, x = left + slot * i + (slot - groupW) / 2 + barW * s;
-          return <rect key={s} x={x} y={Math.min(y(value), y(0))} width={Math.max(1, barW - 1)} height={Math.abs(y(value) - y(0))} fill={value < 0 && s === 0 ? "#b3412f" : SERIES_COLORS[s]} />;
+          return <g key={s}>
+            <rect x={x} y={Math.min(y(value), y(0))} width={Math.max(1, barW - 1)} height={Math.abs(y(value) - y(0))} fill={value < 0 && s === 0 ? "#b8453f" : SERIES_COLORS[s]} />
+            {value !== 0 ? <BarValue label={barLabel(value, block.format)} cx={x + (barW - 1) / 2} edge={y(value)} negative={value < 0} alert={value < 0 && s === 0} barW={barW} /> : null}
+          </g>;
         })}
         {show(i) ? <text x={left + slot * i + slot / 2} y={H - 10} textAnchor="middle" className="rp-svg-label">{label}</text> : null}
       </g>)}
-      {linePoints ? <polyline points={linePoints} fill="none" stroke="#b07a45" strokeWidth="2.2" strokeDasharray="5 3" /> : null}
+      {linePoints ? <polyline points={linePoints} fill="none" stroke="#16211f" strokeWidth="2.2" strokeDasharray="5 3" /> : null}
     </svg>
   </>;
 }
@@ -182,9 +193,9 @@ function LinesChart({ block, wide }: { block: Extract<Block, { type: "lines" }>;
   return <>
     <div className="rp-chart-legend">{block.series.map((label, i) => <span key={label}><i style={{ background: SERIES_COLORS[i] }} />{label}</span>)}</div>
     <svg className="rp-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={block.title}>
-      {scale.ticks.map(t => <g key={t}><line x1={left} x2={W - right} y1={y(t)} y2={y(t)} stroke="#eef0f3" strokeWidth="1" />
+      {scale.ticks.map(t => <g key={t}><line x1={left} x2={W - right} y1={y(t)} y2={y(t)} stroke="#edf1f1" strokeWidth="1" />
         <text x={left - 6} y={y(t) + 4} textAnchor="end" className="rp-svg-label">{tickLabel(t, block.format)}</text></g>)}
-      {block.marker ? <g><line x1={left + step * block.marker.index} x2={left + step * block.marker.index} y1={top} y2={top + plotH} stroke="#b07a45" strokeWidth="1.4" strokeDasharray="4 3" />
+      {block.marker ? <g><line x1={left + step * block.marker.index} x2={left + step * block.marker.index} y1={top} y2={top + plotH} stroke="#16211f" strokeWidth="1.4" strokeDasharray="4 3" />
         <text x={left + step * block.marker.index + 4} y={top + 12} className="rp-svg-label accent">{block.marker.label}</text></g> : null}
       {block.values.map((series, s) => {
         const points = series.map((value, i) => value == null ? null : `${(left + step * i).toFixed(1)},${y(value).toFixed(1)}`).filter(Boolean).join(" ");
