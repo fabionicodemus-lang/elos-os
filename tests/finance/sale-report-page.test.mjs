@@ -9,15 +9,14 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import * as balances from '../../lib/finance/title-balances.mjs';
 import * as report from '../../lib/finance/sale-report.mjs';
 import * as correctionLabels from '../../lib/finance/correction-labels.mjs';
-import * as printPlan from '../../lib/finance/sale-print-plan.mjs';
+import * as saleMirror from '../../lib/reports/builders/sale-mirror.mjs';
+import {loadTsx} from '../helpers/tsx.mjs';
 
 const require=createRequire(import.meta.url);
 const id='sale-fixture',project='project-fixture',company='company-fixture';
 const source=readFileSync(new URL('../../app/comercial/vendas/[saleId]/page.tsx',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-const printSource=readFileSync(new URL('../../app/comercial/vendas/[saleId]/sale-print-document.tsx',import.meta.url),'utf8');
-const printModule={exports:{}};
-vm.runInNewContext(ts.transpileModule(printSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports:printModule.exports,module:printModule,require:name=>name==='@/lib/finance/sale-print-plan.mjs'?printPlan:require(name),Intl,Number,Math,Set});
+const reportDocument=loadTsx('components/report/report-document.tsx');
 const h=React.createElement;
 const sale={id,project_id:project,client_id:'client',unit_id:'unit',number:'001',contract_number:'C-001',sale_date:'2025-09-10',total_amount:300,commission_pct:5,commission_amount:15,status:'active',notes:'Observação fictícia',clients:{id:'client',name:'Cliente teste',tax_id:'000'},units:{id:'unit',code:'101',status:'sold'},projects:{id:project,name:'Obra teste',code:'TEST'}};
 const parcels=[{id:'p1',category:'entry',description:'Sinal',sequence_number:1,sequence_total:1,due_date:'2025-10-01',amount:100,adjusted_amount:100,status:'paid',paid_amount:100,paid_at:'2025-10-01',correction_amount:0},{id:'p2',category:'monthly',description:'Mensais',sequence_number:1,sequence_total:2,due_date:'2025-11-01',amount:100,adjusted_amount:120,status:'open',paid_amount:30,correction_amount:20,adjustment_index:'CUB-SC'},{id:'p3',category:'monthly',description:'Mensais',sequence_number:2,sequence_total:2,due_date:'2099-12-01',amount:100,adjusted_amount:120,status:'open',paid_amount:null,correction_amount:20,adjustment_index:'CUB-SC'}];
@@ -32,8 +31,9 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
  const mock={
   '@/lib/finance/title-balances.mjs':balances,'@/lib/finance/sale-report.mjs':report,
   '@/lib/finance/correction-labels.mjs':correctionLabels,
-  '@/lib/finance/sale-print-plan.mjs':printPlan,'./sale-print-document':printModule.exports,
-  '@/lib/branding/logo.mjs':{logoDataUrl:value=>value?`data:image/png;base64,${value}`:null},
+  '@/lib/reports/builders/sale-mirror.mjs':saleMirror,'@/components/report/report-document':reportDocument,
+  '@/lib/reports/branding':{loadReportBranding:async(_s,_c,companyName,projectId,issuedOn)=>({companyName,projectName:'Obra teste',companyLogo:null,projectLogo:null,issuedOn,projectId})},
+  '@/components/report/report-print-button':{ReportPrintButton:({disabled,fileName,internalLabel})=>h('button',{disabled,'data-file':fileName,'data-internal':internalLabel},'Imprimir relatório / PDF')},
   '@/lib/finance/payment-history':{loadCompleteFinanceRows:q=>q.range(0,999)},
   'next/link':{default:({href,children,...props})=>h('a',{...props,href,prefetch:undefined},children)},
   'next/navigation':{notFound:()=>{throw Error('not found');}},
@@ -42,7 +42,7 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
   '@/lib/workspace':{requireCompanyPermission:async permission=>{assert.equal(permission,'sales.view');return {supabase,company:{name:'Construtora teste'},companyId:company,roleKey:'financial',projectId:activeProject};}},
   '@/components/contract-adjustment-form':{ContractAdjustmentForm:()=>h('form',null,'Regra contratual')},
   '@/components/eobra-sale-details':{EobraSaleDetails:()=>null},
-  '../actions':{updateSale:()=>{}},'./print-button':{SalePrintButton:({disabled})=>h('button',{disabled},'Imprimir relatório / PDF')},
+  '../actions':{updateSale:()=>{}},
   '@/app/comercial/planos-de-pagamento/actions':{cancelReceivable:()=>{},createReceivableSeries:()=>{},markReceivablePaid:()=>{}}
  };
  vm.runInNewContext(compiled,{exports:loaded.exports,module:loaded,require:name=>mock[name]??require(name),Intl,Date,Map,Number,Boolean,Error,URLSearchParams});
@@ -79,18 +79,20 @@ test('paid imported installments retain their historical index in the printed mi
  assert.match(failed.html,/Índice não informado/);assert.match(failed.html,/Não foi possível conferir os índices históricos/);assert.match(failed.html,/<button disabled=""/);
 });
 
-test('printing uses the A4 client document with plan by type, statement by year and internal commission hidden by default',async()=>{
+test('printing uses the shared A4 report with plan by type, statement by year and internal commission',async()=>{
  const {html}=await renderPage();
- assert.match(html,/class="sale-print-doc"/);
- assert.match(html,/@page sale-print\{@bottom-left\{content:"Construtora teste · Obra teste · Espelho da venda 001 · Emitido em/);
+ assert.match(html,/class="rp-doc rp-portrait" data-report-file="Espelho de venda 001 - Obra teste - Unidade 101 - \d{4}-\d{2}-\d{2}"/);
+ assert.match(html,/data-file="Espelho de venda 001 - Obra teste - Unidade 101 - /);assert.match(html,/data-internal="Incluir comissão"/);
+ assert.match(html,/@page rp-portrait\{@bottom-left\{content:"Construtora teste · Obra teste · Venda nº 001 · Emitido em/);
  assert.match(html,/Página " counter\(page\) " de " counter\(pages\)/);
  assert.match(html,/Condição de pagamento/);assert.match(html,/Extrato de parcelas/);
- assert.match(html,/<td class="b">Entrada<\/td>/);assert.match(html,/<td class="b">Mensais<\/td>/);
- assert.match(html,/class="sp-year"><td colSpan="9"><b>2025<\/b>|class="sp-year"><td colspan="9"><b>2025<\/b>/);
- assert.match(html,/class="w2 sale-print-commission"><dt>Comissão<\/dt><dd>5% · R\$\s15,00<\/dd>/);
+ assert.match(html,/<td class="left b">Entrada<\/td>/);assert.match(html,/<td class="left b">Mensais<\/td>/);
+ assert.match(html,/class="rp-group"><td colSpan="9"><b>2025<\/b>|class="rp-group"><td colspan="9"><b>2025<\/b>/);
+ assert.match(html,/class="span-2 rp-internal"><dt>Comissão<\/dt><dd>5% · R\$\s15,00<\/dd>/);
  assert.match(html,/Parcial · em atraso/);assert.match(html,/Paga/);assert.match(html,/A vencer/);
+ assert.ok(html.indexOf('rp-doc')<html.indexOf('sale-report-page'),'report document is a direct child of the module content');
 });
 test('print document is omitted when the profile cannot see financial data',async()=>{
  const {html}=await renderPage({canEdit:false,canManage:false,canView:false});
- assert.doesNotMatch(html,/sale-print-doc/);
+ assert.doesNotMatch(html,/rp-doc/);
 });

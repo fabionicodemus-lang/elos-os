@@ -51,6 +51,7 @@ import "./sefaz-nfe.css";
 import "./financial-installments.css";
 import "./elos-theme.css";
 import "./branding.css";
+import "./report-print.css";
 import "./elos-ia.css";
 import "./elos-ia-actions.css";
 import "./elos-ia-drawer.css";

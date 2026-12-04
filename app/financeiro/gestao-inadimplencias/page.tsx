@@ -1,6 +1,13 @@
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
+import { ReportDocument } from "@/components/report/report-document";
+import { ReportPrintButton } from "@/components/report/report-print-button";
+import { ReportAutoPrint } from "@/components/report/report-auto-print";
+import { buildDelinquencySpec, type DelinquencyClientReport, type DelinquencyOverview } from "@/lib/reports/builders/delinquency.mjs";
+import { loadReportBranding } from "@/lib/reports/branding";
+import { isPrintMode, reportHref } from "@/lib/reports/print-url.mjs";
+import { reportFileName, todayInBrazil } from "@/lib/reports/format.mjs";
 
 type MoneyValue = number | string | null;
 type Project = { id: string; name: string; code: string | null; status: string | null };
@@ -111,9 +118,10 @@ function reportUrl({ project, q, page, client, itemPage }: {
 export default async function DelinquencyManagementPage({
   searchParams,
 }: {
-  searchParams: Promise<{ project?: string; q?: string; page?: string; client?: string; itemPage?: string }>;
+  searchParams: Promise<{ project?: string; q?: string; page?: string; client?: string; itemPage?: string; imprimir?: string }>;
 }) {
   const params = await searchParams;
+  const printMode = isPrintMode(params);
   const { supabase, company, companyId, projectId } = await requireCompanyPermission("receivables.view");
   const projectsResult = await supabase
     .from("projects")
@@ -153,6 +161,34 @@ export default async function DelinquencyManagementPage({
       : Promise.resolve({ data: null, error: null }),
   ]);
   const overview = overviewResult.data as Overview | null;
+  const reportToday = todayInBrazil();
+  const scopeLabel = selectedProject ? [selectedProject.code, selectedProject.name].filter(Boolean).join(" · ") : "Todos os empreendimentos";
+  const pageParams = { project, q: search, client: clientId ?? "" };
+  // Print mode: every debtor and, for each one, every open installment (not only the screen page).
+  const PRINT_DEBTOR_LIMIT = 300;
+  const printNotes: string[] = [];
+  let printSpec = null;
+  if (printMode && overview && !overviewResult.error) {
+    const full = await supabase.rpc("finance_delinquency_overview", { p_company_id: companyId, p_project_id: selectedProjectId, p_search: search || null, p_limit: 5000, p_offset: 0 });
+    const fullOverview = (full.data ?? overview) as DelinquencyOverview;
+    if (full.error) printNotes.push("Não foi possível listar todos os devedores; o relatório mostra a página atual.");
+    const debtorIds = (fullOverview.debtors ?? []).filter((debtor) => !clientId || debtor.client_id === clientId).map((debtor) => debtor.client_id).slice(0, PRINT_DEBTOR_LIMIT);
+    if ((fullOverview.debtors ?? []).length > PRINT_DEBTOR_LIMIT && !clientId) printNotes.push(`O detalhamento de parcelas mostra os ${PRINT_DEBTOR_LIMIT} maiores devedores; os demais constam no resumo por cliente.`);
+    const installmentsByClient = new Map<string, DelinquencyClientReport>();
+    for (let index = 0; index < debtorIds.length; index += 8) {
+      const batch = await Promise.all(debtorIds.slice(index, index + 8).map((id) => supabase.rpc("finance_delinquency_installments", { p_company_id: companyId, p_client_id: id, p_project_id: selectedProjectId, p_limit: 2000, p_offset: 0 })));
+      batch.forEach((result, offset) => {
+        if (result.data) installmentsByClient.set(debtorIds[index + offset], result.data as DelinquencyClientReport);
+        else printNotes.push("Algumas parcelas não puderam ser consultadas; confira o detalhamento na tela.");
+      });
+    }
+    if (clientId && !installmentsByClient.has(clientId)) {
+      const single = await supabase.rpc("finance_delinquency_installments", { p_company_id: companyId, p_client_id: clientId, p_project_id: selectedProjectId, p_limit: 2000, p_offset: 0 });
+      if (single.data) installmentsByClient.set(clientId, single.data as DelinquencyClientReport);
+    }
+    printSpec = buildDelinquencySpec({ scopeLabel, today: reportToday, overview: fullOverview, installmentsByClient, client: clientId, search, notes: [...new Set(printNotes)] });
+  }
+  const printBranding = printSpec ? await loadReportBranding(supabase, companyId, company.name, selectedProjectId, reportToday) : null;
   const installments = installmentsResult.data as InstallmentReport | null;
   const debtorPages = Math.max(1, Math.ceil(Number(overview?.matched_debtor_count ?? 0) / DEBTOR_PAGE_SIZE));
   const installmentPages = Math.max(1, Math.ceil(Number(installments?.open_installments ?? 0) / INSTALLMENT_PAGE_SIZE));
@@ -172,8 +208,10 @@ export default async function DelinquencyManagementPage({
       eyebrow="Financeiro · Carteira de recebíveis"
       title="Gestão de Inadimplências"
       description={`${company.name} · ${selectedProject ? [selectedProject.code, selectedProject.name].filter(Boolean).join(" · ") : "todos os empreendimentos"}`}
-      actions={<Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link>}
+      actions={<><ReportPrintButton fileName={reportFileName(clientId ? "Inadimplência do cliente" : "Inadimplência", scopeLabel, reportToday)} disabled={!overview} href={reportHref("/financeiro/gestao-inadimplencias", pageParams)} label={clientId ? "Imprimir inadimplência do cliente" : "Imprimir relatório / PDF"} /><Link prefetch={false} className="elos-button" href="/financeiro/contas-a-receber">Contas a Receber</Link></>}
     >
+      {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
+      {printSpec ? <ReportAutoPrint fileName={printSpec.fileName} returnHref={reportHref("/financeiro/gestao-inadimplencias", pageParams, false)} /> : null}
       {projectsResult.error ? (
         <div className="auth-message error workspace-message">Não foi possível carregar a lista de empreendimentos.</div>
       ) : null}
