@@ -19,6 +19,7 @@ import { ReportPrintButton } from "@/components/report/report-print-button";
 import { buildFeasibilitySpec } from "@/lib/reports/builders/feasibility.mjs";
 import { loadReportBranding } from "@/lib/reports/branding";
 import { todayInBrazil } from "@/lib/reports/format.mjs";
+import { ModelStudyView } from "./model-view";
 
 type CashflowRow = {
   month:number; sales:number; receipts:number; land:number; projects:number; construction:number;
@@ -73,6 +74,13 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
     supabase.from("commercial_feasibility_imports").select("proposal_id,project_id,source_file,reviewed_payload,applied_fields,revision,updated_at,legacy_study_snapshot").eq("company_id", companyId).eq("study_id", studyId).maybeSingle(),
   ]);
   if (!studyResult.data) notFound();
+  if (studyResult.data.model) {
+    // Study made in the step-by-step editor (model v2).
+    return <ModelStudyView supabase={supabase} companyId={companyId} companyName={company.name} study={studyResult.data}
+      entities={(entitiesResult.data ?? []) as Entity[]}
+      canManage={roleKey === "owner" || roleKey === "admin" || manageResult.data === true}
+      canApprove={roleKey === "owner" || roleKey === "admin" || approveResult.data === true} messages={messages} />;
+  }
   const study = studyResult.data as Study;
   const imported = importResult.data;
   const importedData = imported ? normalizeFeasibilityImport(imported.reviewed_payload) : null;

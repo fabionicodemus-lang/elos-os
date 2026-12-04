@@ -94,4 +94,8 @@ const scope='Paradise Beach Home', today='2026-12-04';
  specs.vistorias=buildInspectionsSpec({scopeLabel:scope,today,filtersLabel:'',inspections:insp,summary:{scheduled_count:2,in_progress_count:1,pending_corrections_count:2,open_issue_count:5,overdue_issue_count:1,approved_count:2,delivered_count:2,average_rating:4.8}});
  const assets=Array.from({length:6},(_,i)=>({id:'a'+i,asset_code:'GA-0'+i,item_name:['Impermeabilização','Esquadrias','Elevadores'][i%3],location_detail:'Torre',brand:null,model:null,policyName:'NBR 17170',categoryLabel:'Sistemas',unitCode:null,start_date:'2026-01-31',end_date:['2031-01-31','2027-01-31','2026-12-20'][i%3],supplierName:'Alfa',situation:['active','active','expiring'][i%3],situationLabel:['Vigente','Vigente','Vencendo'][i%3]}));
  specs.garantias=buildWarrantiesSpec({scopeLabel:scope,today,filtersLabel:'',assets,maintenance:[{id:'x1',title:'Revisão dos elevadores',assetLabel:'GA-02 · Elevadores',due_date:'2026-11-30',cost:1800,status:'scheduled'},{id:'x2',title:'Limpeza de reservatórios',assetLabel:'—',due_date:'2027-01-15',cost:0,status:'scheduled'}],pendingClaims:tickets.slice(0,2),summary:{active_asset_count:4,policy_count:3,expiring_count:2,expired_count:0,maintenance_due_count:2,maintenance_overdue_count:1,pending_claim_count:2,covered_claim_count:3}});}
+{const {calculateModel}=await import(new URL('../../../lib/commercial/feasibility-model.mjs',import.meta.url).href);
+ const {buildFeasibilityModelSpec}=await B('feasibility-model');
+ const {paradiseR07}=await import(new URL('../../commercial/paradise-r07.mjs',import.meta.url).href);
+ specs['viabilidade-etapas']=buildFeasibilityModelSpec({result:calculateModel(paradiseR07),today:'2026-12-04'});}
 export { specs, branding };

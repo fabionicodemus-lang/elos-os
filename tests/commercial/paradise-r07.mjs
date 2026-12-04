@@ -1,0 +1,51 @@
+// Estudo de viabilidade Paradise Beach Home — revisão 07 (04/12/2026), usado como referência dos testes.
+export const paradiseR07 = {
+  info: { name: 'Paradise Beach Home', code: 'PAR', city: 'Porto Belo', state: 'SC', project_type: 'residential', revision: 'R07', base_date: '2023-07-03', notes: '' },
+  cub: { index_name: 'CUB-SC', reference_month: '2023-07-01', value: 2774.29 },
+  schedule: { construction_start_date: '2024-02-01', preconstruction_months: 6, construction_months: 48, discount_rate_annual_pct: 15 },
+  payment: { entry_pct: 10, monthly_pct: 50, monthly_installments: 48, keys_pct: 40, post_keys_pct: 0, post_keys_months: 1 },
+  typologies: [
+    { name: 'Apartamentos tipo', quantity: 46, area_m2: 76, note: 'média' },
+    { name: 'Studios', quantity: 115, area_m2: 41.8, note: 'média' },
+    { name: 'Cobertura', quantity: 1, area_m2: 120 },
+    { name: 'Salas comerciais', quantity: 3, area_m2: 60, note: 'estimada' },
+  ],
+  barters: [
+    { name: 'Ildo', units: 4, area_m2: 232.17, value: 1740543.97 },
+    { name: 'Junior', units: 3, area_m2: 157.54, value: 1121856.09 },
+    { name: 'Marcos', units: 3, area_m2: 157.56, value: 1169243.42 },
+    { name: 'Clair', units: 2, area_m2: 82.56, value: 603209.60 },
+    { name: 'Nicacio', units: 2, area_m2: 82.55, value: 587845.75 },
+  ],
+  phases: [
+    { name: 'Pré-lançamento', price_m2: 8000, weight_pct: 40, start_month: -3, units_per_month: 6 },
+    { name: 'Lançamento', price_m2: 8500, weight_pct: 30, start_month: 6, units_per_month: 3 },
+    { name: 'Lote final', price_m2: 9500, weight_pct: 30, start_month: 24, units_per_month: 2 },
+  ],
+  areas: [
+    { name: '1º térreo / G1', area_m2: 930.71, factor: 1.5, finishes: 121030.49 },
+    { name: '2º ao 6º / G2–G6', area_m2: 4882.40, factor: 0.7, finishes: 0 },
+    { name: '7º / Home Club', area_m2: 976.48, factor: 0.7637925155, finishes: 1043897.28 },
+    { name: '8º ao 30º / tipos', area_m2: 10091.25, factor: 0.7637925155, finishes: 268208.33 },
+    { name: '31º / rooftop', area_m2: 439.14, factor: 0.7637925155, finishes: 466863.90 },
+    { name: 'Cobertura técnica', area_m2: 85.18, factor: 0.7637925155, finishes: 0 },
+    { name: 'Reservatório', area_m2: 85.18, factor: 0.7637925155, finishes: 0 },
+    { name: 'Ajuste de área', area_m2: -0.03, factor: 0.7637925155, finishes: 0 },
+  ],
+  expenses: [
+    { name: 'Projetos e despesas iniciais', kind: 'pct', value: 2, category: 'projects' },
+    { name: 'Marketing', kind: 'pct', value: 2, category: 'marketing' },
+    { name: 'Outorga provisória', kind: 'fixed', value: 2013660.14, category: 'land' },
+    { name: 'Comissão do terreno', kind: 'fixed', value: 362005.63, category: 'land' },
+    { name: 'Aluguel', kind: 'fixed', value: 288000, category: 'admin' },
+    { name: 'Comissões de vendas', kind: 'pct', value: 5, category: 'commission' },
+    { name: 'Impostos', kind: 'pct', value: 4, category: 'taxes' },
+    { name: 'Comissão gerente', kind: 'pct', value: 1, category: 'commission' },
+  ],
+  assumptions: [
+    'Outorga provisória: R$ 2.013.660,14; divergência na área computável.',
+    'Salas comerciais: 60 m²/unidade estimados.',
+    'Tributos: 4% como premissa histórica.',
+    'Fator comum definido pela meta de construção; validar com orçamento analítico.',
+  ],
+};
