@@ -54,7 +54,7 @@ export default async function EobraCorrectionPage({ searchParams }: { searchPara
   }
   return <AppShell activeGroup="system" activeItem="imports" eyebrow="Sistema · Importações" title="Continuidade da correção" description={`${company.name} · confira a política de cada parcela antes de habilitar os próximos reajustes.`}>
     <div className="eobra-import-page">
-      <p><Link prefetch={false} href="/configuracoes/importacoes/migracoes" className="eobra-text-link">← Migração do eObra</Link> · <Link prefetch={false} href="/financeiro/indices-de-correcao" className="eobra-text-link">Cadastro de índices</Link></p>
+      <p><Link prefetch={false} href="/configuracoes/importacoes/migracoes" className="eobra-text-link">← Migração do eObra</Link> · <Link prefetch={false} href="/financeiro/indices-de-correcao" className="eobra-text-link">Cadastro de índices</Link> · <Link prefetch={false} href="/configuracoes/importacoes/baixas-eobra" className="eobra-text-link">Reconciliar baixas históricas</Link></p>
       {params.error ? <div role="alert" className="auth-message error workspace-message">{params.error}</div> : null}
       {params.success ? <div role="status" className="auth-message success workspace-message">{params.success}</div> : null}
       {unavailable ? <div role="alert" className="auth-message error workspace-message">A revisão de correção está indisponível. Confirme a atualização do banco e suas permissões antes de continuar.</div> : null}
