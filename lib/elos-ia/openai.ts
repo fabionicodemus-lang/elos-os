@@ -81,12 +81,13 @@ export async function createOpenAiResponse({
 }
 
 /** Mensagem que o usuário final vê; o detalhe técnico vai só para o log do servidor. */
-export function friendlyOpenAiError(error: unknown) {
-  if (!(error instanceof OpenAiRequestError)) return "O Elos IA não conseguiu concluir a resposta. Tente novamente em instantes.";
+export function friendlyOpenAiError(error: unknown, documentImport = false) {
+  if (!(error instanceof OpenAiRequestError)) return documentImport?"Não foi possível concluir a leitura do documento. O arquivo pode ser reenviado; nenhuma confirmação automática foi efetuada.":"O Elos IA não conseguiu concluir a resposta. Tente novamente em instantes.";
   if (error.status === 401) return "A chave da OpenAI configurada no Elos OS é inválida ou foi revogada. Avise o administrador.";
   if (error.status === 403) return "A chave da OpenAI não tem acesso a este modelo. Avise o administrador.";
   if (error.status === 404) return "O modelo configurado para o Elos IA não existe nesta conta da OpenAI. Avise o administrador.";
   // Sem crédito na conta ou limite mensal de gastos (da organização ou do projeto) atingido.
+  if(error.code==="credit_balance_exhausted")return "O saldo de créditos da API de IA usada pelo Elos OS acabou. O administrador precisa adicionar créditos na conta da OpenAI para retomar as leituras por IA. Reenviar o arquivo não resolve esse bloqueio; nenhum cadastro foi confirmado automaticamente.";
   const spendCodes = ["insufficient_quota", "organization_spend_limit_exceeded", "project_spend_limit_exceeded"];
   if (error.status === 429 && spendCodes.includes(error.code ?? "")) return "O limite de gastos da conta da OpenAI foi atingido. Avise o administrador.";
   if (error.status === 429) return "A OpenAI está limitando as chamadas neste momento. Aguarde um minuto e tente de novo.";
