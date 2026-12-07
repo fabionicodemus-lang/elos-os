@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireCompanyPermission } from "@/lib/workspace";
 
 const LIST_PATH = "/empreendimentos/unidades";
-const allowedStatuses = new Set(["available", "reserved", "sold", "inactive"]);
+const allowedStatuses = new Set(["available", "reserved", "sold", "inactive", "barter"]);
 
 function text(formData: FormData, key: string) {
   return String(formData.get(key) ?? "").trim();
@@ -214,6 +214,9 @@ function normalizeStatus(value: string) {
     reservada: "reserved",
     reservado: "reserved",
     reserved: "reserved",
+    permuta: "barter",
+    permutada: "barter",
+    barter: "barter",
     vendida: "sold",
     vendido: "sold",
     sold: "sold",

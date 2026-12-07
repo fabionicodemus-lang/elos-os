@@ -216,7 +216,7 @@ export default async function SaleDetailPage({
       .select("id, code, floor, type, status")
       .eq("company_id", companyId)
       .eq("project_id", sale.project_id)
-      .neq("status", "inactive")
+      .in("status", ["available", "reserved", "sold"])
       .order("code") : Promise.resolve({data:[],error:null}),
     canViewPlan ? loadCompleteFinanceRows(supabase
       .from("receivables")

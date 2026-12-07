@@ -4,7 +4,7 @@ export type DashboardReportInput = {
   physical: { actual: number; planned: number; delayed: number; forecast: string | null } | null;
   schedule: { spi: number | null; slack: number | null; delivery: string | null } | null;
   cost: { cpi: number | null } | null;
-  commercial: { sold: number; total: number; vgvSold: number; vgvAvailable: number } | null;
+  commercial: { available?: number; reserved?: number; barter?: number; sold: number; total: number; vgvSold: number; vgvAvailable: number } | null;
   cash: { nextNine: number } | null;
   cashMonths: { key: string; label: string; received: number; receivable: number; paid: number; payable: number; cumulative: number }[] | null;
   physicalMonths: { key: string; label: string; planned: number; actual: number | null; current?: boolean }[] | null;

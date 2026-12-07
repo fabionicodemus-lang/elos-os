@@ -31,6 +31,7 @@ export type DevelopmentSale = {
 };
 
 export type DevelopmentUnit = {
+  id?: string;
   status?: string | null;
   list_price?: number | string | null;
 };
@@ -57,7 +58,7 @@ export type DevelopmentResult = {
   };
   commercial: {
     soldVgv:number; inventoryVgv:number; projectedVgv:number; vgvDeviation:number; soldUnits:number;
-    availableUnits:number; salesProgressPct:number; averageSoldTicket:number;
+    availableUnits:number; readyForSaleUnits:number; reservedUnits:number; barterUnits:number; salesProgressPct:number; averageSoldTicket:number;
   };
   cash: {
     received:number; receivableOpen:number; overdue:number; overdueCount:number; paidOut:number;

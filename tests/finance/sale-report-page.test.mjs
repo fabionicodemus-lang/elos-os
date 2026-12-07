@@ -26,7 +26,7 @@ export async function renderPage({modo,origem,canEdit=true,canManage=true,canVie
  const data={sales:[sale],clients:[sale.clients],units:[sale.units],receivables:rows,correction_indices:[],finance_bank_accounts:[],commercial_sale_units:[],contract_adjustment_versions:[]};
  const supabase={from(table){
   const call={table,filters:{}};calls.push(call);
-  const query={select:()=>query,eq:(k,v)=>{call.filters[k]=v;return query;},neq:()=>query,order:()=>query,limit:()=>query,maybeSingle:async()=>({data:data[table]?.[0]??null,error:null}),range:async()=>({data:data[table]??[],error:null}),then:resolve=>Promise.resolve({data:data[table]??[],error:null}).then(resolve)};return query;
+  const query={select:()=>query,eq:(k,v)=>{call.filters[k]=v;return query;},neq:()=>query,in:(k,v)=>{call.inFilters={...call.inFilters,[k]:v};return query;},order:()=>query,limit:()=>query,maybeSingle:async()=>({data:data[table]?.[0]??null,error:null}),range:async()=>({data:data[table]??[],error:null}),then:resolve=>Promise.resolve({data:data[table]??[],error:null}).then(resolve)};return query;
  },rpc:async(_name,args)=>_name==='finance_receivable_correction_labels'?({data:indexLabels,error:indexError}):({data:args.target_permission==='sales.manage'?canEdit:args.target_permission==='receivables.manage'?canManage:args.target_permission==='receivables.view'?canView:{total_count:3},error:null})};
  const mock={
   '@/lib/finance/title-balances.mjs':balances,'@/lib/finance/sale-report.mjs':report,
@@ -58,7 +58,7 @@ test('default sale page is a printable read-only mirror and keeps receivable sco
  assert.ok(!calls.some(c=>c.table==='clients'||c.table==='finance_bank_accounts'));
 });
 test('edit mode is explicit and respects project and permission boundaries',async()=>{
- const edit=await renderPage({modo:'editar'});assert.match(edit.html,/Salvar alterações da venda/);assert.match(edit.html,/Adicionar parcelas à venda/);assert.doesNotMatch(edit.html,/Imprimir relatório/);
+ const edit=await renderPage({modo:'editar'});assert.deepEqual(Array.from(edit.calls.find(c=>c.table==='units').inFilters.status),['available','reserved','sold']);assert.match(edit.html,/Salvar alterações da venda/);assert.match(edit.html,/Adicionar parcelas à venda/);assert.doesNotMatch(edit.html,/Imprimir relatório/);
  const readonly=await renderPage({modo:'editar',canEdit:false,canManage:false});assert.match(readonly.html,/somente para consulta/);assert.doesNotMatch(readonly.html,/Salvar alterações da venda/);
  const other=await renderPage({modo:'editar',activeProject:'other'});assert.match(other.html,/Selecione o empreendimento/);assert.doesNotMatch(other.html,/<form/);assert.match(other.html,/\/api\/workspace\/select\?company_id=company-fixture&amp;project_id=project-fixture/);
 });

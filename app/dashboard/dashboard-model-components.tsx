@@ -198,12 +198,18 @@ export function CashFlowChart({ rows, money }: { rows: CashFlowMonth[]; money: (
 export function CommercialSummary({
   sold,
   total,
+  available,
+  reserved,
+  barter,
   vgvSold,
   vgvAvailable,
   money,
 }: {
   sold: number;
   total: number;
+  available: number;
+  reserved: number;
+  barter: number;
   vgvSold: number;
   vgvAvailable: number;
   money: (value: number) => string;
@@ -216,7 +222,9 @@ export function CommercialSummary({
     <div className="v20-donut" style={style}><div className="v20-donut-center"><b>{Math.round(ratio)}%</b><small>vendido</small></div></div>
     <div className="v20-stat-list">
       <div className="v20-stat"><span>Unidades</span><b>{sold} / {total}</b></div>
-      <div className="v20-stat"><span>Estoque</span><b>{Math.max(0, total - sold)} un.</b></div>
+      <div className="v20-stat"><span>Disponíveis para venda</span><b>{available} un.</b></div>
+      <div className="v20-stat"><span>Reservadas</span><b>{reserved} un.</b></div>
+      <div className="v20-stat"><span>Permutas</span><b>{barter} un.</b></div>
       <div className="v20-stat"><span>VGV vendido</span><b>{money(vgvSold)}</b></div>
       <div className="v20-stat"><span>VGV disponível</span><b>{money(vgvAvailable)}</b></div>
     </div>
