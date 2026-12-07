@@ -994,7 +994,7 @@
 .fm-equation span.hl b { color: var(--brand-strong); }
 .fm-equation i { font-style: normal; font-weight: 700; }
 .fm-sub { margin: 4px 0 0; font-size: 14px; }
-.fm-pay { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) auto; gap: 10px; align-items: end; }
+.fm-pay { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .fm-pay p { margin: 0 0 10px; font-weight: 700; white-space: nowrap; }
 .fm-pay .ok { color: var(--success); }
 .fm-text small { font-weight: 400; }

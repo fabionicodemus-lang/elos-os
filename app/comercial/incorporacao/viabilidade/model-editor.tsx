@@ -88,7 +88,7 @@ export function FeasibilityModelEditor({ initial, studyId, updatedAt, entities =
     despesas: model.expenses.length > 0,
     cronograma: Boolean(model.schedule.construction_start_date),
   };
-  const payTotal = model.payment.entry_pct + model.payment.monthly_pct + model.payment.keys_pct + model.payment.post_keys_pct;
+  const payTotal = model.payment.entry_pct + model.payment.monthly_pct + model.payment.annual_pct + model.payment.keys_pct + model.payment.post_keys_pct;
 
   return <form action={action} className="fm-layout">
     <input type="hidden" name="study_id" value={studyId ?? ""} />
@@ -178,11 +178,15 @@ export function FeasibilityModelEditor({ initial, studyId, updatedAt, entities =
           <label>Entrada<NumberInput label="Entrada" disabled={ro} value={model.payment.entry_pct} onChange={(v) => set("payment", { entry_pct: v ?? 0 })} suffix="%" /></label>
           <label>Mensais<NumberInput label="Mensais" disabled={ro} value={model.payment.monthly_pct} onChange={(v) => set("payment", { monthly_pct: v ?? 0 })} suffix="%" /></label>
           <label>Nº de mensais<NumberInput label="Número de mensais" digits={0} disabled={ro} value={model.payment.monthly_installments} onChange={(v) => set("payment", { monthly_installments: Math.max(1, Math.round(v ?? 1)) })} suffix="x" /></label>
+          <label>Reforços anuais<NumberInput label="Reforços anuais" disabled={ro} value={model.payment.annual_pct} onChange={(v) => set("payment", { annual_pct: v ?? 0 })} suffix="%" /></label>
+          <label>Nº de reforços<NumberInput label="Número de reforços anuais" digits={0} disabled={ro} value={model.payment.annual_installments} onChange={(v) => set("payment", { annual_installments: Math.max(1, Math.round(v ?? 1)) })} suffix="x" /></label>
+          <label>Primeiro reforço após a venda<NumberInput label="Primeiro reforço em meses" digits={0} disabled={ro} value={model.payment.annual_first_month} onChange={(v) => set("payment", { annual_first_month: Math.max(1, Math.round(v ?? 1)) })} suffix="meses" /></label>
           <label>Chaves<NumberInput label="Chaves" disabled={ro} value={model.payment.keys_pct} onChange={(v) => set("payment", { keys_pct: v ?? 0 })} suffix="%" /></label>
           <label>Pós-chaves<NumberInput label="Pós-chaves" disabled={ro} value={model.payment.post_keys_pct} onChange={(v) => set("payment", { post_keys_pct: v ?? 0 })} suffix="%" /></label>
           <label>Meses pós-chaves<NumberInput label="Meses pós-chaves" digits={0} disabled={ro} value={model.payment.post_keys_months} onChange={(v) => set("payment", { post_keys_months: Math.max(1, Math.round(v ?? 1)) })} suffix="x" /></label>
           <p className={Math.abs(payTotal - 100) > 0.001 ? "bad" : "ok"}>Soma {pct(payTotal, 0)}</p>
         </div>
+        {model.payment.annual_pct > 0 ? <p className="fm-when">Reforços iguais de {pct(model.payment.annual_pct / model.payment.annual_installments)} do valor da venda, a cada 12 meses. Primeira mensal um mês após a venda.</p> : null}
       </Section>
 
       <Section id="obra" step={5} title="Custo de obra" hint={`Construção = área × fator × CUB (${t.cub ? money(t.cub) + "/m²" : "informe o CUB na etapa 1"}). Acabamentos e decoração em R$ por área.`}

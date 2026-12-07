@@ -4,7 +4,7 @@ export type FeasibilityModel = {
   info: { name: string; code: string; city: string; state: string; project_type: string; revision: string; base_date: string | null; notes: string };
   cub: { index_name: string; reference_month: string | null; value: number | null };
   schedule: { construction_start_date: string | null; preconstruction_months: number; construction_months: number; discount_rate_annual_pct: number };
-  payment: { entry_pct: number; monthly_pct: number; monthly_installments: number; keys_pct: number; post_keys_pct: number; post_keys_months: number };
+  payment: { entry_pct: number; monthly_pct: number; monthly_installments: number; annual_pct: number; annual_installments: number; annual_first_month: number; keys_pct: number; post_keys_pct: number; post_keys_months: number };
   typologies: { name: string; quantity: number | null; area_m2: number | null; note?: string }[];
   barters: { name: string; units: number | null; area_m2: number | null; value: number | null }[];
   phases: { name: string; price_m2: number | null; weight_pct: number | null; start_month: number | null; units_per_month: number | null }[];
