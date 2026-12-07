@@ -82,6 +82,7 @@ async function fixture() {
   await db.exec(readFileSync(new URL("20261202203500_eobra_atomic_correction_review.sql", dir), "utf8"));
   await db.exec(readFileSync(new URL("20261202210000_eobra_correction_preview_batch.sql", dir), "utf8"));
   await db.exec(readFileSync(new URL("20261207193000_eobra_historical_settlement_reconciliation.sql", dir), "utf8"));
+  await db.exec(readFileSync(new URL("20261207200000_eobra_reviewed_rounding_adoption.sql", dir), "utf8"));
   await month(db, "2026-03-01");
   await tenant(db, A, UA);
   return db;
