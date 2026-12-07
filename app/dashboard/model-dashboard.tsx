@@ -548,6 +548,8 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const activeUnits = units.filter((item) => item.status !== "inactive");
   const soldUnits = units.filter((item) => item.status === "sold");
   const availableUnits = units.filter((item) => item.status === "available");
+  const reservedCount = units.filter((item) => item.status === "reserved").length;
+  const barterCount = units.filter((item) => item.status === "barter").length;
   const vgvAvailable = availableUnits.reduce((sum, item) => sum + Number(item.list_price ?? 0), 0);
   const salesRatio = activeUnits.length ? soldUnits.length / activeUnits.length * 100 : 0;
 
@@ -637,7 +639,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     physical: canSchedule ? { actual: physical.actual, planned: physical.planned, delayed: physical.delayed, forecast: physical.forecastIso } : null,
     schedule: canSchedule ? { spi, slack: deliverySlack, delivery: activeProject?.delivery_date ?? null } : null,
     cost: canCost ? { cpi } : null,
-    commercial: canSales ? { sold: soldUnits.length, total: activeUnits.length, vgvSold: Number(salesSummary.total_amount ?? 0), vgvAvailable } : null,
+    commercial: canSales ? { available: availableUnits.length, reserved: reservedCount, barter: barterCount, sold: soldUnits.length, total: activeUnits.length, vgvSold: Number(salesSummary.total_amount ?? 0), vgvAvailable } : null,
     cash: canCash ? { nextNine: nextNineBalance } : null,
     cashMonths: canCash ? cashMonths : null,
     physicalMonths: canSchedule ? physicalMonths : null,
@@ -744,7 +746,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
 
         {can("schedule.view") ? <ModelCard title="Avanço físico — curva S e planilha mensal" subtitle="% acumulado · previsto versus realizado" href="/execucao/cronograma" linkLabel="Abrir controle do cronograma" span={12}><PhysicalCurve rows={physicalMonths} /></ModelCard> : null}
         {can("payables.view") || can("receivables.view") ? <ModelCard title="Fluxo de caixa" subtitle="3 meses anteriores + 6 meses projetados" href="/financeiro/fluxo-de-caixa" linkLabel="Abrir fluxo completo" span={8}><CashFlowChart rows={cashMonths} money={money} /></ModelCard> : null}
-        {can("sales.view") || can("projects.view") ? <ModelCard title="Comercial" subtitle="Unidades e VGV" href="/comercial/vendas" linkLabel="Abrir vendas" span={4}><CommercialSummary sold={soldUnits.length} total={activeUnits.length} vgvSold={Number(salesSummary.total_amount ?? 0)} vgvAvailable={vgvAvailable} money={money} /></ModelCard> : null}
+        {can("sales.view") || can("projects.view") ? <ModelCard title="Comercial" subtitle="Unidades e VGV" href="/comercial/vendas" linkLabel="Abrir vendas" span={4}><CommercialSummary available={availableUnits.length} reserved={reservedCount} barter={barterCount} sold={soldUnits.length} total={activeUnits.length} vgvSold={Number(salesSummary.total_amount ?? 0)} vgvAvailable={vgvAvailable} money={money} /></ModelCard> : null}
         {can("schedule.view") ? <ModelCard title="Avanço por etapa" subtitle="Realizado versus meta prevista" href="/execucao/cronograma" linkLabel="Ver cronograma" span={5}><StageProgress rows={stageRows} /></ModelCard> : null}
         {can("budgets.view") || can("payables.view") ? <ModelCard title="Orçamento" subtitle="Controle gerencial de custos" href="/engenharia/custo-orcamento" linkLabel="Abrir controle" span={3}><BudgetSummary total={budgetTotal} paid={paidAmount} committed={committedAmount} remaining={budgetRemaining} money={money} /></ModelCard> : null}
         <ModelCard title="Pontos críticos" subtitle={`${risks.length || 1} indicador(es) automático(s)`} span={4}><CriticalPoints risks={risks} /></ModelCard>

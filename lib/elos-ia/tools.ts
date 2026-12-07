@@ -399,7 +399,7 @@ function loadUnitsAndSales(context: ElosIaToolContext, projectId: string | null)
 // Ferramentas
 // ---------------------------------------------------------------------------
 
-const UNIT_STATUS_LABELS: Record<string, string> = { available: "disponíveis", reserved: "reservadas", sold: "vendidas", inactive: "inativas" };
+const UNIT_STATUS_LABELS: Record<string, string> = { available: "disponíveis", reserved: "reservadas", barter: "permutadas", sold: "vendidas", inactive: "inativas" };
 const PROJECT_STATUS_LABELS: Record<string, string> = { planning: "em planejamento", active: "em andamento", paused: "pausada", completed: "concluída", archived: "arquivada" };
 const CONTRACT_STATUS_LABELS: Record<string, string> = { draft: "rascunho", active: "ativo", suspended: "suspenso", finished: "encerrado", cancelled: "cancelado" };
 const DAILY_LOG_STATUS_LABELS: Record<string, string> = {

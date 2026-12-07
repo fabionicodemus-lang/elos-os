@@ -36,6 +36,7 @@ export type FloorLocationOption = {
 const statusLabels: Record<string, string> = {
   available: "Disponível",
   reserved: "Reservada",
+  barter: "Permuta",
   sold: "Vendida",
   inactive: "Inativa",
 };
@@ -124,7 +125,7 @@ export function UnitImportDialog() {
           <div className="budget-modal-body">
             <div className="unit-import-help"><strong>Cole as linhas do Excel</strong><p>Use a sequência exibida no modelo abaixo. Unidades com o mesmo código serão atualizadas; vendas ativas continuarão mantendo o status Vendida.</p></div>
             <textarea className="unit-import-textarea" name="units_text" rows={14} defaultValue={example} required />
-            <p className="unit-import-note">Situações aceitas: Disponível, Reservada, Vendida e Inativa. O código do local deve existir em Locais / Pavimentos.</p>
+            <p className="unit-import-note">Situações aceitas: Disponível, Reservada, Permuta, Vendida e Inativa. O código do local deve existir em Locais / Pavimentos.</p>
           </div>
           <footer className="budget-modal-foot"><button type="button" className="budget-secondary-button" onClick={() => dialogRef.current?.close()}>Cancelar</button><button type="submit" className="budget-primary-button">Importar unidades</button></footer>
         </form>

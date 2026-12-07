@@ -13,6 +13,7 @@ import {
 const statusLabels: Record<string, string> = {
   available: "Disponível",
   reserved: "Reservada",
+  barter: "Permuta",
   sold: "Vendida",
   inactive: "Inativa",
 };
@@ -95,6 +96,7 @@ export default async function ProjectUnitsPage({
   const activeUnits = units.filter((unit) => unit.status !== "inactive");
   const availableCount = units.filter((unit) => unit.status === "available").length;
   const reservedCount = units.filter((unit) => unit.status === "reserved").length;
+  const barterCount = units.filter((unit) => unit.status === "barter").length;
   const soldCount = units.filter((unit) => unit.status === "sold").length;
   const totalPrivateArea = activeUnits.reduce((sum, unit) => sum + Number(unit.private_area ?? 0) + Number(unit.uncovered_private_area ?? 0), 0);
   const totalListPrice = activeUnits.reduce((sum, unit) => sum + Number(unit.list_price ?? 0), 0);
@@ -133,7 +135,7 @@ export default async function ProjectUnitsPage({
           </div>
 
           <div className="unit-kpis">
-            <article><span>Unidades ativas</span><strong>{activeUnits.length}</strong><small>{availableCount} disponíveis · {reservedCount} reservadas</small></article>
+            <article><span>Unidades ativas</span><strong>{activeUnits.length}</strong><small>{availableCount} disponíveis · {reservedCount} reservadas · {barterCount} permutas</small></article>
             <article><span>Vendidas</span><strong>{soldCount}</strong><small>{activeUnits.length ? decimal((soldCount / activeUnits.length) * 100) : "0"}% do estoque ativo</small></article>
             <article><span>Área privativa</span><strong>{decimal(totalPrivateArea)} m²</strong><small>soma coberta e descoberta</small></article>
             <article><span>Valor de tabela</span><strong>{money(totalListPrice)}</strong><small>soma das unidades com preço cadastrado</small></article>

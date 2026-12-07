@@ -24,6 +24,29 @@ const forecast = {
   ],
 };
 
+test("venda com várias unidades usa identidades físicas e separa disponibilidade de estoque projetado", () => {
+  const result = calculateDevelopmentResult({
+    baselineMetrics: { available_units: 4, available_vgv: 4000 },
+    sales: [{ status: "active", unit_id: "u1", total_amount: 2000 }],
+    units: [
+      { id: "u1", status: "sold" }, { id: "u2", status: "sold" },
+      { id: "u3", status: "available", list_price: 1100 },
+      { id: "u4", status: "reserved", list_price: 1200 },
+      { id: "u5", status: "barter", list_price: 50000 },
+      { id: "u6", status: "inactive", list_price: 50000 },
+    ],
+  });
+  assert.equal(result.commercial.soldUnits, 2);
+  assert.equal(result.commercial.soldVgv, 2000);
+  assert.equal(result.commercial.availableUnits, 2);
+  assert.equal(result.commercial.readyForSaleUnits, 1);
+  assert.equal(result.commercial.reservedUnits, 1);
+  assert.equal(result.commercial.barterUnits, 1);
+  assert.equal(result.commercial.inventoryVgv, 2300);
+  assert.equal(result.commercial.projectedVgv, 4300);
+  assert.equal(result.warnings.some(w => w.includes("cadastro de unidades")), false);
+});
+
 test("resultado compara baseline com VGV atual e custo projetado", () => {
   const result = calculateDevelopmentResult({
     baselineMetrics,

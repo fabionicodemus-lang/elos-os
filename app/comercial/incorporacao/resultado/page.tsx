@@ -199,7 +199,7 @@ export default async function DevelopmentResultPage({ searchParams }: { searchPa
 
     <section className="result-kpi-grid">
       <article><span>VGV vendido</span><strong>{money(result.commercial.soldVgv)}</strong><small>{result.commercial.soldUnits} unidade(s) ativa(s)</small></article>
-      <article><span>Estoque a valor atual</span><strong>{money(result.commercial.inventoryVgv)}</strong><small>{result.commercial.availableUnits} unidade(s) disponível(is)</small></article>
+      <article><span>Estoque projetado</span><strong>{money(result.commercial.inventoryVgv)}</strong><small>{result.commercial.availableUnits} unidade(s) previstas · {result.commercial.readyForSaleUnits} disponíveis hoje · {result.commercial.reservedUnits} reservadas · {result.commercial.barterUnits} permutas fora do estoque</small></article>
       <article><span>VGV projetado</span><strong>{money(result.commercial.projectedVgv)}</strong><small className={deltaClass(result.commercial.vgvDeviation,true)}>{signedMoney(result.commercial.vgvDeviation)} vs baseline</small></article>
       <article><span>Velocidade comercial acumulada</span><strong>{percent(result.commercial.salesProgressPct)}</strong><small>do estoque comercializável já vendido</small></article>
       <article><span>Ticket médio vendido</span><strong>{money(result.commercial.averageSoldTicket)}</strong><small>baseline {money(result.baseline.averageTicket)}</small></article>
