@@ -628,6 +628,25 @@
   margin: 0;
 }
 
+.budget-service-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+}
+
+.budget-service-row-actions form {
+  margin: 0;
+}
+
+.budget-service-row-actions .table-action.danger {
+  padding: 6px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
 .table-action.danger {
   border: 0;
   padding: 0;

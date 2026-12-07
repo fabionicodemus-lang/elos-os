@@ -388,6 +388,9 @@ export async function deactivateBudgetItem(formData: FormData) {
 
   const { supabase, companyId, projectId, budget } = await findBudget(budgetId, true);
   if (!budget) redirect(listUrl("Revisão não localizada."));
+  if (budget.is_base || !["draft", "in_progress", "review"].includes(budget.status)) {
+    redirect(detailUrl(budgetId, "Esta revisão está protegida. Crie uma nova revisão para excluir serviços, preservando o histórico aprovado."));
+  }
 
   let query = supabase
     .from("engineering_budget_items")
@@ -398,11 +401,13 @@ export async function deactivateBudgetItem(formData: FormData) {
     .eq("status", "active");
   if (projectId) query = query.eq("project_id", projectId);
 
-  const { error } = await query;
+  const { data: removed, error } = await query.select("id").maybeSingle();
   if (error) redirect(detailUrl(budgetId, error.message));
+  if (!removed) redirect(detailUrl(budgetId, "Serviço não localizado nesta revisão ou já excluído."));
   revalidatePath(detailPath(budgetId));
+  revalidatePath(`${detailPath(budgetId)}/itens/${itemId}`);
   revalidatePath(LIST_PATH);
-  redirect(detailUrl(budgetId, "Serviço removido do orçamento.", "success"));
+  redirect(detailUrl(budgetId, "Serviço excluído desta revisão e totais atualizados. O cadastro do serviço e dos insumos foi mantido.", "success"));
 }
 
 export async function reconcileBudgetService(formData: FormData) {
