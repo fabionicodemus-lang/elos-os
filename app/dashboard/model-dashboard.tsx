@@ -1,5 +1,6 @@
 import { titleFinancialValues, titleFinancialTimeline, type FinancialPaymentEvent } from "@/lib/finance/title-balances.mjs";
-import { loadCompleteFinanceRows, loadTitlePaymentHistory } from "@/lib/finance/payment-history";
+import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
+import { loadDashboardPaymentHistory } from "./payment-history";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -436,7 +437,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     baselinesResult,
     servicesResult,
     qualityResult,
-    paymentHistory,
+    paymentHistoryResult,
   ] = await Promise.all([
     unitsPromise ?? emptyResult<UnitRow>(),
     proposalSummaryPromise,
@@ -451,9 +452,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     baselinesPromise ?? emptyResult<Baseline>(),
     servicesPromise ?? emptyResult<EngineeringService>(),
     qualityPromise,
-    can("payables.view") || can("receivables.view") ? loadTitlePaymentHistory({supabase,companyId:activeCompany.id,projectId}) : Promise.resolve(new Map<string, FinancialPaymentEvent[]>()),
+    can("payables.view") || can("receivables.view") ? loadDashboardPaymentHistory({supabase,companyId:activeCompany.id,projectId}) : Promise.resolve({ data: new Map<string, FinancialPaymentEvent[]>(), unavailable: false as const }),
   ]);
 
+  const historyUnavailable = paymentHistoryResult.unavailable;
+  const paymentHistory = paymentHistoryResult.data ?? new Map<string, FinancialPaymentEvent[]>();
   const units = (unitsResult.data ?? []) as UnitRow[];
   const payables = (payablesResult.data ?? []) as PayableRow[];
   const receivables = (receivablesResult.data ?? []) as ReceivableRow[];
@@ -523,7 +526,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const physical = calculatePhysicalSnapshot(activities, measurements, activityWeights, today, selectedBaseline);
   const physicalMonths = buildPhysicalMonths(activities, measurements, activityWeights, selectedBaseline, today);
   const stageRows = buildStageRows(activities, measurements, activityWeights, services, today, selectedBaseline);
-  const cashMonths = buildCashFlowMonths(payables, receivables, paymentHistory, today);
+  const cashMonths = historyUnavailable ? null : buildCashFlowMonths(payables, receivables, paymentHistory, today);
   const activeQuality = qualityInspections.filter((item) => item.status !== "cancelled");
   const pendingQuality = activeQuality.filter((item) => ["pending", "in_progress"].includes(item.status));
   const scoredQuality = activeQuality.filter((item) => item.first_inspection_score !== null);
@@ -568,11 +571,15 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const delayedOrders = orders.filter((item) => !["received", "closed", "cancelled"].includes(item.status) && item.expected_delivery_date && item.expected_delivery_date < today);
   const risks: DashboardRisk[] = [];
   const pendingHistory = new Set<string>();
-  for (const [key, events] of paymentHistory) if (events.some(event => event.history_dates_complete === false)) pendingHistory.add(key);
-  for (const row of payables) if (!titleFinancialTimeline(row,paymentHistory.get(`payable:${row.id}`) ?? []).history_complete) pendingHistory.add(`payable:${row.id}`);
-  for (const row of receivables) if (!titleFinancialTimeline(row,paymentHistory.get(`receivable:${row.id}`) ?? []).history_complete) pendingHistory.add(`receivable:${row.id}`);
-  const historyIssues = pendingHistory.size;
-  if (historyIssues) risks.push({id:"financial-history",severity:"medium",title:"Histórico financeiro pendente",description:`Conferir as datas das baixas de ${historyIssues} título(s) antes de usar os totais realizados.`,href:"/financeiro/fluxo-de-caixa"});
+  if (historyUnavailable) {
+    risks.push({id:"financial-history-unavailable",severity:"medium",title:"Histórico financeiro indisponível",description:"Não foi possível carregar os recebimentos e pagamentos por data. Atualize a página para tentar novamente; os demais módulos continuam disponíveis.",href:"/financeiro/fluxo-de-caixa"});
+  } else {
+    for (const [key, events] of paymentHistory) if (events.some(event => event.history_dates_complete === false)) pendingHistory.add(key);
+    for (const row of payables) if (!titleFinancialTimeline(row,paymentHistory.get(`payable:${row.id}`) ?? []).history_complete) pendingHistory.add(`payable:${row.id}`);
+    for (const row of receivables) if (!titleFinancialTimeline(row,paymentHistory.get(`receivable:${row.id}`) ?? []).history_complete) pendingHistory.add(`receivable:${row.id}`);
+    const historyIssues = pendingHistory.size;
+    if (historyIssues) risks.push({id:"financial-history",severity:"medium",title:"Histórico financeiro pendente",description:`Conferir as datas das baixas de ${historyIssues} título(s) antes de usar os totais realizados.`,href:"/financeiro/fluxo-de-caixa"});
+  }
   if (physicalVariance < -2) risks.push({
     id: "physical-delay",
     severity: physicalVariance < -8 ? "high" : "medium",
@@ -745,7 +752,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
         </> : null}
 
         {can("schedule.view") ? <ModelCard title="Avanço físico — curva S e planilha mensal" subtitle="% acumulado · previsto versus realizado" href="/execucao/cronograma" linkLabel="Abrir controle do cronograma" span={12}><PhysicalCurve rows={physicalMonths} /></ModelCard> : null}
-        {can("payables.view") || can("receivables.view") ? <ModelCard title="Fluxo de caixa" subtitle="3 meses anteriores + 6 meses projetados" href="/financeiro/fluxo-de-caixa" linkLabel="Abrir fluxo completo" span={8}><CashFlowChart rows={cashMonths} money={money} /></ModelCard> : null}
+        {can("payables.view") || can("receivables.view") ? <ModelCard title="Fluxo de caixa" subtitle="3 meses anteriores + 6 meses projetados" href="/financeiro/fluxo-de-caixa" linkLabel="Abrir fluxo completo" span={8}>{cashMonths ? <CashFlowChart rows={cashMonths} money={money} /> : <p role="status" className="dashboard-data-note">Histórico financeiro temporariamente indisponível. Atualize a página para tentar novamente.</p>}</ModelCard> : null}
         {can("sales.view") || can("projects.view") ? <ModelCard title="Comercial" subtitle="Unidades e VGV" href="/comercial/vendas" linkLabel="Abrir vendas" span={4}><CommercialSummary available={availableUnits.length} reserved={reservedCount} barter={barterCount} sold={soldUnits.length} total={activeUnits.length} vgvSold={Number(salesSummary.total_amount ?? 0)} vgvAvailable={vgvAvailable} money={money} /></ModelCard> : null}
         {can("schedule.view") ? <ModelCard title="Avanço por etapa" subtitle="Realizado versus meta prevista" href="/execucao/cronograma" linkLabel="Ver cronograma" span={5}><StageProgress rows={stageRows} /></ModelCard> : null}
         {can("budgets.view") || can("payables.view") ? <ModelCard title="Orçamento" subtitle="Controle gerencial de custos" href="/engenharia/custo-orcamento" linkLabel="Abrir controle" span={3}><BudgetSummary total={budgetTotal} paid={paidAmount} committed={committedAmount} remaining={budgetRemaining} money={money} /></ModelCard> : null}
