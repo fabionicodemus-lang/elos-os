@@ -6,6 +6,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { CreatableCombobox } from "@/components/creatable-combobox";
+import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
 import { requireCompanyPermission } from "@/lib/workspace";
 import {
   archiveBudget,
@@ -216,6 +217,7 @@ export default async function BudgetDetailPage({
   const incompatibleItems = items.filter(item => {const service=serviceUnits.find(service=>service.id===item.service_id);return service && !compatibleService(item,service);});
   const inputUnits = (inputUnitsResult.data ?? []) as UnitRecord[];
   const canManage = manageResult.data === true || roleKey === "owner" || roleKey === "admin";
+  const canEditItems = canManage && !budget.is_base && ["draft", "in_progress", "review"].includes(budget.status);
   const hasCostCenterTransactions = Number(transactionsResult.count ?? 0) > 0;
   const project = projectResult.data;
   const units = [...new Set([
@@ -298,7 +300,7 @@ export default async function BudgetDetailPage({
       {queryParams.error ? <div className="auth-message error workspace-message">{queryParams.error}</div> : null}
       {budget.status === "approved" && canManage ? (
         <div className="auth-message warning workspace-message">
-          Revisão aprovada{budget.is_base ? " e definida como orçamento base" : ""}. Alterações em grupos e serviços mudam valores já oficializados — para mudanças de escopo, prefira criar uma nova revisão.
+          Revisão aprovada{budget.is_base ? " e definida como orçamento base" : ""}. Para editar ou excluir serviços, crie uma nova revisão. O orçamento aprovado mantém seu histórico.
         </div>
       ) : null}
       {incompatibleItems.length ? <section className="auth-message warning workspace-message"><h3>Conferir vínculos com o catálogo</h3><p>Há descrição ou unidade diferente entre a revisão e o cadastro. Nenhum cadastro de outra obra será alterado.</p>{incompatibleItems.map(item => {const service=serviceUnits.find(s=>s.id===item.service_id);return <div key={item.id}><strong>{item.code} · {item.description} ({item.unit})</strong><p>Catálogo: {service?.code} · {service?.description} ({service?.unit})</p>{canManage && ["draft","in_progress"].includes(budget.status) ? <form action={reconcileBudgetService}><input type="hidden" name="budget_id" value={budget.id}/><input type="hidden" name="item_id" value={item.id}/><label>Vínculo correto<select name="service_id"><option value="">Criar cadastro compatível, preservando o atual</option>{serviceUnits.filter(s=>s.status==="active" && compatibleService(item,s)).map(s=><option key={s.id} value={s.id}>{s.code} · {s.description} · {s.unit}</option>)}</select></label><button type="submit">Reconciliar vínculo</button></form> : <p>Faça a reconciliação em uma revisão em elaboração; a revisão aprovada mantém seu histórico.</p>}</div>;})}</section> : null}
@@ -371,11 +373,30 @@ export default async function BudgetDetailPage({
                   {section.visibleItems.map((item) => (
                     <tr key={item.id} className={itemIncomplete(item) ? "budget-item-incomplete" : ""}>
                       <td><strong className="budget-code">{item.code ?? "—"}</strong></td>
-                      <td><strong>{item.description}</strong>{item.notes ? <span>{item.notes}</span> : null}<Link prefetch={false} className="table-action" href={`/engenharia/orcamentos/${budget.id}/itens/${item.id}`}>Composição</Link></td>
+                      <td>
+                        <strong>{item.description}</strong>{item.notes ? <span>{item.notes}</span> : null}
+                        <div className="budget-service-row-actions">
+                          <Link prefetch={false} className="table-action" href={`/engenharia/orcamentos/${budget.id}/itens/${item.id}`}>Composição</Link>
+                          {canEditItems ? (
+                            <form action={deactivateBudgetItem}>
+                              <input type="hidden" name="budget_id" value={budget.id} />
+                              <input type="hidden" name="item_id" value={item.id} />
+                              <ConfirmSubmitButton
+                                className="table-action danger"
+                                label="Excluir do orçamento"
+                                confirmLabel="Confirmar exclusão"
+                                title={`Excluir ${item.code ?? ""} · ${item.description} desta revisão e retirar seu valor do total. O cadastro do serviço e dos insumos será mantido. Clique novamente para confirmar.`}
+                              />
+                            </form>
+                          ) : canManage && budget.status === "approved" ? (
+                            <Link prefetch={false} className="table-action" href={`/engenharia/orcamentos/${budget.id}/comparar#nova-revisao`}>Criar revisão para excluir</Link>
+                          ) : null}
+                        </div>
+                      </td>
                       <td>{item.unit}</td><td>{decimal(item.quantity, 3)}</td><td>{money(item.material_unit_cost)}</td><td>{money(item.labor_unit_cost)}</td><td>{money(item.equipment_unit_cost)}</td><td>{money(item.other_unit_cost)}</td><td><strong>{money(item.unit_direct_cost)}</strong></td><td><strong>{money(item.total_direct_cost)}</strong></td>
                       <td>{itemIncomplete(item) ? <span className="budget-situation review">Revisar</span> : <span className="budget-situation complete">Completo</span>}</td>
                       <td>
-                        {canManage && budget.status !== "archived" ? (
+                        {canEditItems ? (
                           <div className="budget-item-actions">
                             <details className="budget-inline-edit budget-item-edit">
                               <summary>Editar</summary>
@@ -405,13 +426,12 @@ export default async function BudgetDetailPage({
                                 <button type="submit">Salvar serviço</button>
                               </form>
                             </details>
-                            <form action={deactivateBudgetItem}><input type="hidden" name="budget_id" value={budget.id} /><input type="hidden" name="item_id" value={item.id} /><button className="table-action danger" type="submit">Remover</button></form>
                           </div>
                         ) : "—"}
                       </td>
                     </tr>
                   ))}
-                  {section.group && canManage ? (
+                  {section.group && canEditItems ? (
                     <tr className="budget-group-edit-row"><td colSpan={12}><details className="budget-inline-edit budget-group-inline-edit"><summary>Editar grupo {section.code}</summary><form action={updateBudgetGroup}><input type="hidden" name="budget_id" value={budget.id} /><input type="hidden" name="group_id" value={section.group.id} /><input name="code" defaultValue={section.group.code} required aria-label="Código do grupo" /><input name="name" defaultValue={section.group.name} required aria-label="Nome do grupo" /><input name="sort_order" type="number" defaultValue={section.group.sort_order} aria-label="Ordem do grupo" /><textarea name="notes" defaultValue={section.group.notes ?? ""} aria-label="Observações do grupo" /><button type="submit">Salvar grupo</button></form></details></td></tr>
                   ) : null}
                 </Fragment>

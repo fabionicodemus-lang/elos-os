@@ -112,7 +112,7 @@ export default async function BudgetComparePage({ params, searchParams }: {
         </section>
       </> : <div className="pre95-empty">Não existe outra revisão para comparar.</div>}
 
-      {canManage && budget.status === "approved" ? <section className="pre95-card pre95-clone"><div className="pre95-heading"><div><span>Nova revisão</span><h2>Preservar este snapshot e continuar trabalhando</h2></div><p>A revisão aprovada permanece congelada.</p></div><form action={cloneBudgetRevision}><input type="hidden" name="budget_id" value={budget.id} /><label><span>Nova revisão</span><input name="version" defaultValue={nextRevision} required /></label><label><span>Nome</span><input name="name" defaultValue={budget.name} /></label><button type="submit">Criar nova revisão</button></form></section> : null}
+      {canManage && budget.status === "approved" ? <section id="nova-revisao" className="pre95-card pre95-clone"><div className="pre95-heading"><div><span>Nova revisão</span><h2>Preservar este snapshot e continuar trabalhando</h2></div><p>A revisão aprovada permanece congelada.</p></div><form action={cloneBudgetRevision}><input type="hidden" name="budget_id" value={budget.id} /><label><span>Nova revisão</span><input name="version" defaultValue={nextRevision} required /></label><label><span>Nome</span><input name="name" defaultValue={budget.name} /></label><button type="submit">Criar nova revisão</button></form></section> : null}
     </AppShell>
   );
 }
