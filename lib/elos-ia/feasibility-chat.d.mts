@@ -6,3 +6,5 @@ export function isFeasibilityChecklistQuestion(question:unknown,hasContext?:bool
 export function isFeasibilityDocumentFollowup(question:unknown,hasContext?:boolean):boolean;
 export function feasibilityChecklist(input:unknown):string;
 export function extractFeasibilityOnce(callModel:()=>Promise<ResponsesApiResult>,runTool:(name:string,args:Record<string,unknown>)=>Promise<unknown>,enrich?:(args:Record<string,unknown>)=>Record<string,unknown>):Promise<{text:string;status:'ok';usage:AgentUsage;toolTrace:AgentToolTrace[]}>;
+
+export function prepareStructuredFeasibility(args:Record<string,unknown>,runTool:(name:string,args:Record<string,unknown>)=>Promise<unknown>):Promise<{text:string;status:'ok';usage:AgentUsage;toolTrace:AgentToolTrace[]}>;

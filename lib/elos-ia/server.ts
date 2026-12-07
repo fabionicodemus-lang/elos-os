@@ -2,7 +2,8 @@ import { REPORT_TOOL, reportToolSchemas, reportInstructions, generateFinancialRe
 import { isFinancialReportRequest, type ReportCard } from "@/lib/reports/catalog.mjs";
 // Elos IA — orquestração de uma pergunta (somente servidor).
 import { isFeasibilityImportRequest } from "./feasibility-import.mjs";
-import { extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS, FEASIBILITY_EXTRACTION_INSTRUCTIONS } from "./feasibility-chat.mjs";
+import {structuredFeasibilityTarget} from './feasibility-structured-workbook.mjs';
+import { prepareStructuredFeasibility, extractFeasibilityOnce, feasibilityChecklist, isFeasibilityChecklistQuestion, isFeasibilityDocumentFollowup, FEASIBILITY_TOOL, FEASIBILITY_TIMEOUT_MS, FEASIBILITY_EXTRACTION_INSTRUCTIONS } from "./feasibility-chat.mjs";
 import { isFeasibilitySpreadsheet, readFeasibilityWorkbook, enrichFeasibilityFromWorkbook, MAX_FEASIBILITY_WORKBOOK_CHARS, type FeasibilityWorkbook } from "./feasibility-workbook.mjs";
 import { resolveActiveWorkspace } from "@/lib/workspace";
 import { runAgentTurn, trimHistory, emptyUsage, type AgentUsage, type AgentToolTrace } from "./agent-loop.mjs";
@@ -109,7 +110,6 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   const reread=!attachmentInputs.length&&isFeasibilityDocumentFollowup(input.routingQuestion??question,Boolean(proposalId));
   const profile=selectModelProfile(input.routingQuestion??question,attachmentInputs.length>0||reread,input.history);
   const config:ElosIaConfig=getRoutedElosIaConfig(profile);
-  if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
   if(question.length>config.maxQuestionChars)return {ok:false,status:400,error:`A pergunta passou de ${config.maxQuestionChars} caracteres. Resuma e envie de novo.`};
 
   let usageSnapshot;
@@ -141,7 +141,6 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     }catch{return {ok:false,status:422,error:"O estudo salvo contém dados que precisam de conferência na página de revisão."};}
   }
   const quota=checkElosIaQuota(config,usageSnapshot);
-  if(!quota.allowed)return {ok:false,status:429,error:quota.message,quota:quotaView(config,usageSnapshot)};
 
   const [projects, profileResult] = await Promise.all([
     loadElosIaProjects(workspace),
@@ -196,6 +195,17 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     if([...workbooks.values()].some(book=>!book.cellCount||book.tooLarge)||[...workbooks.values()].reduce((n,book)=>n+book.text.length,0)>MAX_FEASIBILITY_WORKBOOK_CHARS)return {ok:false,status:400,error:'A planilha está vazia ou contém dados demais para uma análise integral em uma única importação. Envie uma cópia somente com as abas relevantes ao estudo (sem alterar o conteúdo delas). Nenhum estudo parcial foi criado.'};
   }
   if(!feasibilityRequest&&([...workbooks.values()].some(book=>!book.cellCount||book.tooLarge)||[...workbooks.values()].reduce((n,book)=>n+book.text.length,0)>MAX_FEASIBILITY_WORKBOOK_CHARS))return {ok:false,status:400,error:'A planilha está vazia ou supera o limite de leitura integral. Envie as abas relevantes ao cadastro. Nenhum cadastro foi criado.'};
+  // A single explicit Elos template is deterministic. Mixed documents still
+  // need extraction so no attachment or scenario is silently ignored.
+  const structured=feasibilityRequest&&registeredAttachments.length===1&&workbooks.size===1&&![...workbooks.values()][0].multipleScenarios?[...workbooks.values()][0].structuredStudy:null;
+  if(structured?.error)return {ok:false,status:422,error:`Confira a planilha estruturada: ${structured.error} Nenhum estudo foi criado.`,quota:quotaView(config,usageSnapshot)};
+  const structuredStudy=structured?.data?.study as Record<string,unknown>|undefined;
+  const structuredTarget=structured?.data?structuredFeasibilityTarget(routingQuestion,structuredStudy?.name,projects,activeProject?.id??null):null;
+  const structuredArgs=structured?.data&&structuredTarget?{...structured.data,...structuredTarget,arquivo_origem:registeredAttachments[0].fileName}:null;
+  if(!structuredArgs){
+    if(!config.apiKey)return {ok:false,status:503,error:"O Elos IA ainda não foi ativado: falta configurar a chave da OpenAI no servidor."};
+    if(!quota.allowed)return {ok:false,status:429,error:quota.message,quota:quotaView(config,usageSnapshot)};
+  }
   const spreadsheetTexts=new Map([...workbooks].map(([id,book])=>[id,book.text]));
   const userContent=elosIaAttachmentContent(question,registeredAttachments,spreadsheetTexts);
 
@@ -227,7 +237,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   let firstModelCall=true;
   const forceReport=reportsEnabled&&isFinancialReportRequest(input.routingQuestion??question,input.history);
   try{
-    const result=feasibilityRequest?await extractFeasibilityOnce(
+    const result=structuredArgs?await prepareStructuredFeasibility(structuredArgs,runObservedTool):feasibilityRequest?await extractFeasibilityOnce(
       ()=>createOpenAiResponse({config,instructions:instructions+"\n"+FEASIBILITY_EXTRACTION_INSTRUCTIONS,input:[{role:"user",content:userContent}],tools,toolChoice:{type:"function",name:FEASIBILITY_TOOL},timeoutMs:startedAt+FEASIBILITY_TIMEOUT_MS-Date.now(),requestTimeoutMs:FEASIBILITY_TIMEOUT_MS}),
       runObservedTool,
       args=>{
@@ -267,6 +277,6 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       const actions=await loadTurnActions(access,turnId);
       if(actions.length)return {ok:true,text:"O estudo foi preparado e salvo para revisão. Abra o cartão para conferir os dados.",persona:persona.key,consultas:[{nome:toolLabel(FEASIBILITY_TOOL),ok:true}],quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd),actions,visuals:[]};
     }
-    return {ok:false,status:502,error:feasibilityRequest?"Não foi possível concluir a leitura do documento. O arquivo pode ser reenviado; nenhuma confirmação automática foi efetuada.":friendlyOpenAiError(error),quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd)};
+    return {ok:false,status:502,error:friendlyOpenAiError(error,feasibilityRequest),quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd)};
   }
 }
