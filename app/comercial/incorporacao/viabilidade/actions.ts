@@ -324,6 +324,10 @@ export async function deleteFeasibilitySalesVelocity(formData: FormData) {
 export async function approveAndConvertFeasibilityStudy(formData: FormData) {
   const studyId = text(formData, "study_id");
   if (!studyId) go(BASE, "Estudo inválido.", "error");
+  const destination = text(formData, "project_destination");
+  const expected = text(formData, "updated_at");
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (destination !== "new" && !uuid.test(destination)) go(detail(studyId), "Escolha uma obra existente ou a criação de um novo empreendimento.", "error");
   const { supabase, companyId } = await requireCompanyPermission("commercial.incorporation.approve");
   const [studyResult, unitResult, areaResult, velocityResult] = await Promise.all([
     supabase.from("commercial_feasibility_studies").select("*").eq("id", studyId).eq("company_id", companyId).maybeSingle(),
@@ -331,46 +335,40 @@ export async function approveAndConvertFeasibilityStudy(formData: FormData) {
     supabase.from("commercial_feasibility_construction_areas").select("*").eq("study_id", studyId).eq("company_id", companyId).order("sort_order").order("name"),
     supabase.from("commercial_feasibility_sales_velocities").select("*").eq("study_id", studyId).eq("company_id", companyId).order("start_offset_months").order("sort_order"),
   ]);
+  if (studyResult.error || unitResult.error || areaResult.error || velocityResult.error) go(detail(studyId), "Não foi possível conferir todos os dados do estudo. Tente novamente.", "error");
   const study = studyResult.data;
-  const unitTypes = unitResult.data ?? [];
-  const constructionAreas = areaResult.data ?? [];
-  const salesVelocities = velocityResult.data ?? [];
   if (!study) go(BASE, "Estudo não localizado.", "error");
   if (study.status !== "draft") go(detail(studyId), "Este estudo já foi concluído.", "error");
+  if (!expected || expected !== study.updated_at) go(detail(studyId), "O estudo foi alterado. Confira a versão atual antes de aprovar.", "error");
+  let metrics;
+  let cashflow;
   if (study.model) {
-    // Step-by-step study (model v2): the snapshot comes from its own calculator.
-    const modelResult = calculateModel(study.model);
-    if (modelResult.warnings.length) go(detail(studyId), `Revise antes de aprovar: ${modelResult.warnings[0]}`, "error");
-    const m = modelResult.metrics;
-    if (m.available_units <= 0 || m.available_vgv <= 0) go(detail(studyId), "O estudo precisa ter unidades comercializáveis e VGV disponível.", "error");
-    if (m.built_area_m2 <= 0 || m.construction_cost <= 0) go(detail(studyId), "Informe áreas e custos de obra antes de aprovar.", "error");
-    const { error: modelSnapshotError } = await supabase.from("commercial_feasibility_studies").update({
-      approved_metrics: m, approved_cashflow: modelResult.cashflow, updated_at: new Date().toISOString(),
-    }).eq("id", studyId).eq("company_id", companyId).eq("status", "draft");
-    if (modelSnapshotError) go(detail(studyId), modelSnapshotError.message, "error");
-    const { data: converted, error: convertError } = await supabase.rpc("commercial_convert_feasibility_study", { p_study_id: studyId });
-    if (convertError) go(detail(studyId), convertError.message, "error");
-    revalidatePath(BASE); revalidatePath("/empreendimentos"); revalidatePath("/comercial/incorporacao");
-    const createdProject = (converted as { project_id?: string } | null)?.project_id;
-    go(detail(studyId), createdProject ? "Estudo aprovado. Empreendimento criado em Planejamento." : "Estudo aprovado e convertido em empreendimento.");
+    const result = calculateModel(study.model);
+    if (result.warnings.length) go(detail(studyId), `Revise antes de aprovar: ${result.warnings[0]}`, "error");
+    metrics = result.metrics;
+    cashflow = result.cashflow;
+  } else {
+    const unitTypes = unitResult.data ?? [];
+    const salesVelocities = velocityResult.data ?? [];
+    if (!unitTypes.length) go(detail(studyId), "Inclua ao menos uma tipologia antes de aprovar.", "error");
+    if (!salesVelocities.length) go(detail(studyId), "Inclua ao menos uma velocidade de vendas antes de aprovar.", "error");
+    const result = calculateFeasibility(study, unitTypes, { constructionAreas: areaResult.data ?? [], salesVelocities });
+    const { cashflow: rows, ...values } = result;
+    metrics = values;
+    cashflow = rows;
   }
-  if (!unitTypes.length) go(detail(studyId), "Inclua ao menos uma tipologia antes de aprovar.", "error");
-  if (!salesVelocities.length) go(detail(studyId), "Inclua ao menos uma velocidade de vendas antes de aprovar.", "error");
-  const result = calculateFeasibility(study, unitTypes, { constructionAreas, salesVelocities });
-  if (result.available_units <= 0 || result.available_vgv <= 0) go(detail(studyId), "A permuta consome todas as unidades. É necessário haver estoque comercializável.", "error");
-  if (result.built_area_m2 <= 0 || result.construction_cost <= 0) go(detail(studyId), "Informe áreas e custos de obra antes de aprovar.", "error");
-  const { cashflow, ...metrics } = result;
-  const { error: snapshotError } = await supabase.from("commercial_feasibility_studies").update({
-    approved_metrics: metrics,
-    approved_cashflow: cashflow,
-    updated_at: new Date().toISOString(),
-  }).eq("id", studyId).eq("company_id", companyId).eq("status", "draft");
-  if (snapshotError) go(detail(studyId), snapshotError.message, "error");
-  const { data, error } = await supabase.rpc("commercial_convert_feasibility_study", { p_study_id: studyId });
+  if (metrics.available_units <= 0 || metrics.available_vgv <= 0) go(detail(studyId), "O estudo precisa ter unidades comercializáveis e VGV disponível.", "error");
+  if (metrics.built_area_m2 <= 0 || metrics.construction_cost <= 0) go(detail(studyId), "Informe áreas e custos de obra antes de aprovar.", "error");
+  const { error } = await supabase.rpc("commercial_approve_feasibility_study", {
+    p_study_id: studyId, p_existing_project_id: destination === "new" ? null : destination,
+    p_expected_updated_at: expected, p_metrics: metrics, p_cashflow: cashflow,
+  });
   if (error) go(detail(studyId), error.message, "error");
-  const projectId = (data as { project_id?: string } | null)?.project_id;
-  revalidatePath(BASE);
+  refreshStudy(studyId);
+  revalidatePath("/", "layout");
   revalidatePath("/empreendimentos");
   revalidatePath("/comercial/incorporacao");
-  go(detail(studyId), projectId ? `Estudo aprovado. Empreendimento criado: ${projectId}.` : "Estudo aprovado e convertido em empreendimento.");
+  go(detail(studyId), destination === "new"
+    ? "Estudo aprovado. Empreendimento criado em Planejamento."
+    : "Estudo aprovado e vinculado à obra existente. Os dados da obra foram preservados.");
 }

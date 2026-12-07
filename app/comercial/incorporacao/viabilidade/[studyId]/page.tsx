@@ -6,7 +6,7 @@ import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { calculateFeasibility } from "@/lib/commercial/feasibility.mjs";
 import { requireCompanyPermission } from "@/lib/workspace";
-import { approveAndConvertFeasibilityStudy } from "../actions";
+import { FeasibilityApprovalSection, type ApprovalSearch } from "../approval-section";
 import {
   type FeasibilityConstructionArea,
   type FeasibilitySalesVelocity,
@@ -59,7 +59,7 @@ function monthLabel(study: Study, month: number) {
   return new Intl.DateTimeFormat("pt-BR", { month:"short", year:"2-digit" }).format(start);
 }
 
-export default async function FeasibilityStudyPage({ params, searchParams }: { params: Promise<{ studyId:string }>; searchParams: Promise<{ error?:string; success?:string }> }) {
+export default async function FeasibilityStudyPage({ params, searchParams }: { params: Promise<{ studyId:string }>; searchParams: Promise<{ error?:string; success?:string } & ApprovalSearch> }) {
   const { studyId } = await params;
   const messages = await searchParams;
   const { supabase, company, companyId, roleKey } = await requireCompanyPermission("commercial.incorporation.view");
@@ -164,7 +164,7 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
       </section>
 
       </> : null}
-    {study.status === "converted" ? <div className="feasibility-note"><strong>Baseline aprovado e congelado.</strong> Este estudo originou o empreendimento e permanece como referência histórica para comparar a viabilidade inicial com a previsão atual e o realizado.</div> : null}
+    {study.status === "converted" ? <div className="feasibility-note"><strong>Base aprovada de {printBranding.projectName || "empreendimento vinculado"}.</strong> Este estudo permanece como referência histórica para comparar a viabilidade inicial com a previsão atual e o realizado.</div> : null}
 
     <NativeDocumentSource supabase={supabase} companyId={companyId} proposalId={imported?.proposal_id}/>
     <FeasibilityStudyEditor key={`${study.id}:${study.updated_at}`} initial={editorData} studyId={study.id} proposalId={imported?.proposal_id} revision={imported?.revision} updatedAt={study.updated_at} sourceFile={imported?.source_file} canEdit={editable} entities={entities} legalEntityId={study.legal_entity_id}/>
@@ -182,11 +182,8 @@ export default async function FeasibilityStudyPage({ params, searchParams }: { p
     </section>
 
     </> : null}
-    {study.status === "draft" && canApprove && !imported ? <section className="feasibility-card feasibility-section" id="decisao">
-      <div className="feasibility-section-title"><div><span>Decisão de investimento</span><h2>Aprovar permuta e criar empreendimento</h2></div><p>Esta ação congela o estudo e cria a obra em Planejamento.</p></div>
-      <div className="feasibility-note feasibility-warning">Depois da aprovação, as premissas deste estudo não poderão ser alteradas. O snapshot passa a ser o baseline econômico original do empreendimento.</div>
-      <form action={approveAndConvertFeasibilityStudy} className="feasibility-actions"><input type="hidden" name="study_id" value={study.id}/><button className="feasibility-primary" type="submit">Aprovar permuta e criar empreendimento</button></form>
-    </section> : null}
+    {study.status === "draft" && canApprove && !imported ? <FeasibilityApprovalSection supabase={supabase} companyId={companyId}
+      studyId={study.id} updatedAt={study.updated_at} legalEntityId={study.legal_entity_id} search={messages} /> : null}
     </div>
   </AppShell>;
 }

@@ -8,7 +8,7 @@ import { loadReportBranding } from "@/lib/reports/branding";
 import { todayInBrazil } from "@/lib/reports/format.mjs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { FeasibilityModelEditor } from "../model-editor";
-import { approveAndConvertFeasibilityStudy } from "../actions";
+import { FeasibilityApprovalSection, type ApprovalSearch } from "../approval-section";
 
 type Study = { id: string; name: string; code: string | null; status: string; updated_at: string; model: unknown; legal_entity_id: string | null; converted_project_id: string | null };
 type Entity = { id: string; legal_name: string; trade_name: string | null };
@@ -18,7 +18,7 @@ const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", curr
 /** Study built in the step-by-step editor (model v2): report, editable steps with live result, cash flow and approval. */
 export async function ModelStudyView({ supabase, companyId, companyName, study, entities, canManage, canApprove, messages }: {
   supabase: SupabaseClient; companyId: string; companyName: string; study: Study; entities: Entity[];
-  canManage: boolean; canApprove: boolean; messages: { error?: string; success?: string };
+  canManage: boolean; canApprove: boolean; messages: { error?: string; success?: string } & ApprovalSearch;
 }) {
   const model = normalizeModel(study.model);
   const result = calculateModel(model);
@@ -39,7 +39,7 @@ export async function ModelStudyView({ supabase, companyId, companyName, study, 
     {messages.error ? <div className="auth-message error workspace-message">{messages.error}</div> : null}
     {messages.success ? <div className="auth-message success workspace-message">{messages.success}</div> : null}
     <ReportDocument spec={spec} branding={{ ...branding, projectName: study.converted_project_id ? branding.projectName : model.info.name }} />
-    {study.status === "converted" ? <div className="feasibility-note"><strong>Baseline aprovado e congelado.</strong> Este estudo originou o empreendimento e fica como referência para comparar com a previsão atual e o realizado. Para mudar premissas, crie uma nova revisão.</div> : null}
+    {study.status === "converted" ? <div className="feasibility-note"><strong>Base aprovada de {branding.projectName || "empreendimento vinculado"}.</strong> Este estudo fica como referência para comparar com a previsão atual e o realizado. Para mudar premissas, crie uma nova revisão.</div> : null}
 
     <FeasibilityModelEditor key={`${study.id}:${study.updated_at}`} initial={model} studyId={study.id} updatedAt={study.updated_at} entities={entities} legalEntityId={study.legal_entity_id} canEdit={editable} />
 
@@ -56,10 +56,7 @@ export async function ModelStudyView({ supabase, companyId, companyName, study, 
       </table></div>
     </section>
 
-    {study.status === "draft" && canApprove ? <section className="feasibility-card feasibility-section" id="decisao">
-      <div className="feasibility-section-title"><div><span>Decisão de investimento</span><h2>Aprovar estudo e criar empreendimento</h2></div><p>Esta ação congela o estudo e cria a obra em Planejamento.</p></div>
-      <div className="feasibility-note feasibility-warning">Salve as alterações antes de aprovar. Depois da aprovação, este estudo vira o baseline econômico do empreendimento e não pode mais ser alterado.</div>
-      <form action={approveAndConvertFeasibilityStudy} className="feasibility-actions"><input type="hidden" name="study_id" value={study.id} /><button className="feasibility-primary" type="submit">Aprovar estudo e criar empreendimento</button></form>
-    </section> : null}
+    {study.status === "draft" && canApprove ? <FeasibilityApprovalSection supabase={supabase} companyId={companyId}
+      studyId={study.id} updatedAt={study.updated_at} legalEntityId={study.legal_entity_id} search={messages} /> : null}
   </AppShell>;
 }
