@@ -10,6 +10,7 @@ const PATH = "/configuracoes/importacoes/correcao-eobra";
 type IndexSource = { id: string; source_host: string; source_id: string; details: { name?: string; code?: string } };
 type CanonicalIndex = { id: string; name: string; code: string };
 type Overview = { scheduler_configured?: boolean; reference_month?: string; total?: number; active?: number; pending?: number; blocked?: number; history_preserved?: number };
+type FixedPolicy = { id: string; receivable_id: string; state: string; monthly_rate_percent: number; base_month: string; last_checked_month: string; last_error: string | null };
 type Candidate = { receivable_id: string; source_record_id: string; description: string; due_date: string; original_amount: string; current_amount: string; paid_amount: string | null; status: string; project_name: string; unit_code: string | null; policy_id: string | null; policy_state: string | null; last_error: string | null; last_reference_month: string | null };
 type IndexPreview = { ok: boolean; errors: string[]; preview_hash: string; source_name: string; target_name: string; source_count: number; insert_count: number; unchanged_count: number; conflicts: { month: string; source_value: string; target_value: string }[] };
 type PolicyPreview = { supplement_record_id?: string | null; observed?: { reference_month?: string; current_amount?: string } | null; observed_calculation?: { current_amount?: string } | null; ok: boolean; errors: string[]; preview_hash: string; description: string; due_date: string; reference_date: string; original_amount: string; current_amount: string; correction_amount: string; interest_amount: string; penalty_amount: string; other_accrual_amount: string; discount_amount: string; calculation?: { base_month?: string; base_value?: string; reference_month?: string; reference_value?: string; effective_reference_month?: string; effective_reference_value?: string; current_amount?: string; months?: number } | null };
@@ -25,17 +26,25 @@ export default async function EobraCorrectionPage({ searchParams }: { searchPara
   const canRefresh = permissions[1].data === true;
   const canReadTitles = permissions[1].data === true || permissions[2].data === true;
   const page = Math.min(pageNumber(params.page), 50000);
-  const [sourceResult, indexResult, overviewResult, candidatesResult] = await Promise.all([
+  const [sourceResult, indexResult, overviewResult, candidatesResult, fixedOverviewResult] = await Promise.all([
     canReview ? supabase.from("eobra_source_indices").select("id,source_host,source_id,details").eq("company_id", companyId).eq("entity", "correction_index").order("source_id").limit(100) : Promise.resolve({ data: [], error: null }),
     supabase.from("correction_indices").select("id,name,code").eq("company_id", companyId).eq("value_type", "index_number").eq("status", "active").order("name").limit(100),
     canReadTitles ? supabase.rpc("receivable_correction_overview", { p_company_id: companyId }) : Promise.resolve({ data: {}, error: null }),
     canReadTitles ? supabase.rpc("eobra_receivable_correction_candidates", { p_company_id: companyId, p_limit: 20, p_offset: (page - 1) * 20 }) : Promise.resolve({ data: { total: 0, rows: [] }, error: null }),
+    canReadTitles ? supabase.rpc("receivable_fixed_correction_overview", { p_company_id: companyId }) : Promise.resolve({ data: {}, error: null }),
   ]);
   const unavailable = Boolean(sourceResult.error || indexResult.error || overviewResult.error || candidatesResult.error);
   const sources = (sourceResult.data ?? []) as IndexSource[];
   const indices = (indexResult.data ?? []) as CanonicalIndex[];
   const overview = (overviewResult.data ?? {}) as Overview;
   const listing = (candidatesResult.data ?? { total: 0, rows: [] }) as { total: number; rows: Candidate[] };
+  const fixedOverview = (fixedOverviewResult.data ?? {}) as Overview;
+  const fixedResult = canReadTitles && listing.rows.length ? await supabase.from("receivable_fixed_correction_policies").select("id,receivable_id,state,monthly_rate_percent,base_month,last_checked_month,last_error").eq("company_id", companyId).in("receivable_id", listing.rows.map(item => item.receivable_id)) : { data: [], error: null };
+  const fixedPolicies = new Map((fixedResult.data as FixedPolicy[] | null ?? []).map(item => [item.receivable_id, item]));
+  for (const item of listing.rows) {
+    const fixed = fixedPolicies.get(item.receivable_id);
+    if (fixed) Object.assign(item, { policy_id: fixed.id, policy_state: fixed.state, last_error: fixed.last_error, last_reference_month: fixed.last_checked_month });
+  }
   let indexPreview: IndexPreview | null = null;
   let policyPreview: PolicyPreview | null = null;
   let previewUnavailable = false;
@@ -71,6 +80,13 @@ export default async function EobraCorrectionPage({ searchParams }: { searchPara
         <div className="eobra-note"><p>O cadastro de um índice inicia a atualização das políticas já aprovadas. {unavailable ? "Não foi possível conferir o agendamento." : overview.scheduler_configured ? "A rotina mensal está agendada para esta empresa e processa automaticamente as parcelas na fila." : "A rotina mensal ainda não está agendada: ao virar o mês, use esta conferência e continue os lotes abaixo."} Se faltar uma competência, o valor anterior permanece e a pendência aparece na lista.</p></div>
         {canRefresh ? <form action={refreshCorrectionBatch} className="eobra-actions"><input type="hidden" name="company_id" value={companyId} /><button className="elos-button primary" disabled={unavailable || !overview.total}>{(overview.pending ?? 0) > 0 ? "Continuar atualização · até 500 parcelas" : "Conferir competência atual"}</button></form> : <p>A atualização da fila exige permissão para gerenciar contas a receber.</p>}
       </section> : <div className="eobra-note"><p>Seu perfil precisa de acesso a contas a receber para consultar a fila e as parcelas.</p></div>}
+
+      {canReadTitles && (fixedOverviewResult.error || fixedResult.error) ? <p role="alert">Não foi possível conferir as regras de taxa fixa.</p> : null}
+      {canReadTitles && !!fixedOverview.total ? <section className="registry-table-panel eobra-card">
+        <h2>Correção por taxa mensal fixa</h2>
+        <p>{fixedOverview.total} regras revisadas · {fixedOverview.active} ativas · {fixedOverview.pending} na fila · {fixedOverview.blocked} pendentes de revisão · {fixedOverview.history_preserved} com histórico preservado.</p>
+        <p>{fixedOverview.scheduler_configured ? "Atualização automática agendada para esta empresa." : "Atualização automática ainda não agendada."} Competência {monthLabel(fixedOverview.reference_month)}. O valor é calculado sobre o principal original, com capitalização mensal e arredondamento ao centavo no resultado. Baixas parciais, quitações e cancelamentos suspendem novos reajustes.</p>
+      </section> : null}
 
       {canReview ? <section className="registry-table-panel eobra-card">
         <div className="section-heading"><div><span className="eobra-step">1 · Série mensal</span><h2>Conferir os índices</h2></div><p>Escolha a correspondência entre origem e cadastro do Elos.</p></div>
@@ -113,7 +129,7 @@ export default async function EobraCorrectionPage({ searchParams }: { searchPara
 
       {canReadTitles ? <section className="registry-table-panel eobra-card" id="parcelas"><div className="section-heading"><div><span className="eobra-step">Acompanhamento</span><h2>Parcelas e políticas</h2></div><p>{listing.total.toLocaleString("pt-BR")} parcela(s) importada(s)</p></div>
         <div className="registry-table-wrap"><table className="registry-table"><thead><tr><th>Obra e parcela</th><th>Vencimento</th><th>Principal</th><th>Atualizado</th><th>Política</th><th>Referência</th><th>Ação</th></tr></thead><tbody>
-          {listing.rows.map(item => <tr key={item.receivable_id}><td>{item.project_name}<small>{item.unit_code ? `${item.unit_code} · ` : ""}{item.description}</small></td><td>{dateBR(item.due_date)}</td><td className="eobra-money">{moneyBR(item.original_amount)}</td><td className="eobra-money">{moneyBR(item.current_amount)}</td><td><span className={`eobra-status ${item.policy_state === "active" ? "success" : item.last_error ? "warning" : "neutral"}`}>{item.policy_state ? stateLabel[item.policy_state] ?? item.policy_state : item.status !== "open" || (item.paid_amount && item.paid_amount !== "0.00") ? "Histórico preservado" : "A revisar"}</span>{item.last_error ? <small>{item.last_error}</small> : null}</td><td>{monthLabel(item.last_reference_month)}</td><td>{item.policy_id ? <span>Regra revisada</span> : canReview ? <Link prefetch={false} className="table-action" href={`${PATH}?${new URLSearchParams({ page: String(page), receivable: item.receivable_id, source_record: item.source_record_id })}#revisao`}>Conferir regra</Link> : <span>Aguardando revisão da implantação</span>}</td></tr>)}
+          {listing.rows.map(item => <tr key={item.receivable_id}><td>{item.project_name}<small>{item.unit_code ? `${item.unit_code} · ` : ""}{item.description}</small></td><td>{dateBR(item.due_date)}</td><td className="eobra-money">{moneyBR(item.original_amount)}</td><td className="eobra-money">{moneyBR(item.current_amount)}</td><td><span className={`eobra-status ${item.policy_state === "active" ? "success" : item.last_error ? "warning" : "neutral"}`}>{item.policy_state ? stateLabel[item.policy_state] ?? item.policy_state : item.status !== "open" || (item.paid_amount && item.paid_amount !== "0.00") ? "Histórico preservado" : "A revisar"}</span>{fixedPolicies.has(item.receivable_id) ? <small>{String(fixedPolicies.get(item.receivable_id)!.monthly_rate_percent).replace(".", ",")}% ao mês · base {monthLabel(fixedPolicies.get(item.receivable_id)!.base_month)}</small> : null}{item.last_error ? <small>{item.last_error}</small> : null}</td><td>{monthLabel(item.last_reference_month)}</td><td>{item.policy_id ? <span>Regra revisada</span> : canReview ? <Link prefetch={false} className="table-action" href={`${PATH}?${new URLSearchParams({ page: String(page), receivable: item.receivable_id, source_record: item.source_record_id })}#revisao`}>Conferir regra</Link> : <span>Aguardando revisão da implantação</span>}</td></tr>)}
           {!listing.rows.length ? <tr><td colSpan={7}><div className="eobra-empty"><strong>{unavailable ? "Lista indisponível." : "Nenhuma parcela importada nesta página."}</strong><p>A revisão fica disponível após a promoção dos recebíveis com seus vínculos de origem.</p></div></td></tr> : null}
         </tbody></table></div>
         {listing.total > 0 ? <nav className="eobra-pagination" aria-label="Páginas de parcelas">{page > 1 ? <Link prefetch={false} className="elos-button" href={`?page=${page - 1}#parcelas`}>← Anterior</Link> : <span />}<span>Página {page} de {Math.max(1, Math.ceil(listing.total / 20))}</span>{page * 20 < listing.total ? <Link prefetch={false} className="elos-button" href={`?page=${page + 1}#parcelas`}>Próxima →</Link> : <span />}</nav> : null}
