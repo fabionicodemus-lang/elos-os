@@ -33,6 +33,7 @@ type TransactionRecord = {
   finance_bank_accounts: { id: string; label: string } | { id: string; label: string }[] | null;
   projects: ProjectRelation | ProjectRelation[] | null;
 };
+type ImportedComponent = { id: string; bank_transaction_id: string; credit_balance_id: string | null; amount: number; evidence: { title_label?: string } };
 type Summary = { account_count: number; active_count: number; total_balance: number; default_account_count: number; unreconciled_count: number };
 
 const accountTypeLabels: Record<string, string> = {
@@ -139,6 +140,14 @@ export default async function BankAccountsPage({ searchParams }: {
 
   const [transactionsResult, totalsResult] = schemaMissing ? [{ data: [], count: 0, error: null }, { data: [], error: null }] : await Promise.all([transactionsQuery, totalsQuery]);
   const transactions = (transactionsResult.data ?? []) as unknown as TransactionRecord[];
+  const componentsResult = transactions.length ? await supabase.from("finance_imported_bank_components")
+    .select("id,bank_transaction_id,credit_balance_id,amount,evidence").eq("company_id", companyId)
+    .in("bank_transaction_id", transactions.map(row => row.id)).order("created_at").limit(10000) : { data: [], error: null };
+  const componentMap = new Map<string, ImportedComponent[]>();
+  for (const component of (componentsResult.data ?? []) as ImportedComponent[]) {
+    const rows = componentMap.get(component.bank_transaction_id) ?? [];
+    rows.push(component); componentMap.set(component.bank_transaction_id, rows);
+  }
   const periodRows = (totalsResult.data ?? []) as { direction: "credit" | "debit"; amount: number; status: string }[];
   const periodCredits = periodRows.filter((row) => row.direction === "credit").reduce((sum, row) => sum + Number(row.amount), 0);
   const periodDebits = periodRows.filter((row) => row.direction === "debit").reduce((sum, row) => sum + Number(row.amount), 0);
@@ -203,16 +212,22 @@ export default async function BankAccountsPage({ searchParams }: {
           {transactions.map((transaction) => {
             const account = relatedOne(transaction.finance_bank_accounts);
             const project = relatedOne(transaction.projects);
+            const components = componentMap.get(transaction.id) ?? [];
             return <tr key={transaction.id} className={transaction.status === "cancelled" ? "cancelled" : ""}>
               <td><strong>{dateBR(transaction.transaction_date)}</strong><small>{transaction.competence_date ? `Comp. ${dateBR(transaction.competence_date)}` : ""}</small></td>
               <td><strong>{account?.label || "Conta"}</strong></td>
-              <td><strong>{transaction.description}</strong><span>{transaction.counterparty || ""}</span><small>{[transaction.document, transaction.notes].filter(Boolean).join(" · ")}</small></td>
+              <td><strong>{transaction.description}</strong><span>{transaction.counterparty || ""}</span><small>{[transaction.document, transaction.notes].filter(Boolean).join(" · ")}</small>
+                {components.length ? <details><summary>Composição importada · {money(components.reduce((sum, row) => sum + Number(row.amount), 0))}</summary>
+                  <ul>{components.map(component => <li key={component.id}>{component.credit_balance_id ? "Crédito gerado" : "Baixa aplicada"}{component.evidence.title_label ? ` · ${component.evidence.title_label}` : ""}: {money(component.amount)}</li>)}</ul>
+                  <small>Valores conferidos na origem. A conciliação com o extrato bancário é independente.</small>
+                </details> : componentsResult.error ? <small>Composição importada indisponível para consulta.</small> : null}
+              </td>
               <td>{project ? <><strong>{project.code || "Obra"}</strong><small>{project.name}</small></> : <span>Corporativo</span>}</td>
               <td><span>{transactionTypeLabels[transaction.transaction_type] || transaction.transaction_type}</span>{transaction.payable_id ? <small>Contas a Pagar</small> : transaction.receivable_id ? <small>Contas a Receber</small> : transaction.transfer_id ? <small>Transferência vinculada</small> : null}</td>
               <td><span className={`bank-status ${transaction.status}`}>{transaction.status === "posted" ? "A conciliar" : transaction.status === "reconciled" ? "Conciliada" : "Cancelada"}</span><small>{transaction.reconciliation_date ? `${dateBR(transaction.reconciliation_date)}${transaction.reconciliation_reference ? ` · ${transaction.reconciliation_reference}` : ""}` : ""}</small></td>
               <td className="money credit">{transaction.direction === "credit" ? money(transaction.amount) : "—"}</td>
               <td className="money debit">{transaction.direction === "debit" ? money(transaction.amount) : "—"}</td>
-              <td>{canReconcile && transaction.status === "posted" ? <div className="bank-row-actions"><details><summary>Conciliar</summary><form action={reconcileBankTransaction}><input type="hidden" name="transaction_id" value={transaction.id} /><input type="hidden" name="account_id" value={transaction.bank_account_id} /><label>Data<input name="reconciliation_date" type="date" defaultValue={today} required /></label><label>Referência<input name="reference" placeholder="Ex.: linha do extrato" /></label><button type="submit">Confirmar</button></form></details>{!transaction.payable_id && !transaction.receivable_id ? <details><summary>Cancelar</summary><form action={cancelBankTransaction}><input type="hidden" name="transaction_id" value={transaction.id} /><input type="hidden" name="account_id" value={transaction.bank_account_id} /><label>Motivo<textarea name="reason" rows={2} required /></label><button className="danger" type="submit">Cancelar lançamento</button></form></details> : null}</div> : <span>—</span>}</td>
+              <td>{canReconcile && transaction.status === "posted" ? <div className="bank-row-actions"><details><summary>Conciliar</summary><form action={reconcileBankTransaction}><input type="hidden" name="transaction_id" value={transaction.id} /><input type="hidden" name="account_id" value={transaction.bank_account_id} /><label>Data<input name="reconciliation_date" type="date" defaultValue={today} required /></label><label>Referência<input name="reference" placeholder="Ex.: linha do extrato" /></label><button type="submit">Confirmar</button></form></details>{!transaction.payable_id && !transaction.receivable_id && !components.length && !componentsResult.error ? <details><summary>Cancelar</summary><form action={cancelBankTransaction}><input type="hidden" name="transaction_id" value={transaction.id} /><input type="hidden" name="account_id" value={transaction.bank_account_id} /><label>Motivo<textarea name="reason" rows={2} required /></label><button className="danger" type="submit">Cancelar lançamento</button></form></details> : null}</div> : <span>—</span>}</td>
             </tr>;
           })}
           {!transactions.length ? <tr><td colSpan={9} className="empty-table">Nenhuma movimentação encontrada.</td></tr> : null}
