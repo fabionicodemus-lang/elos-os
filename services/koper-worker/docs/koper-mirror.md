@@ -108,6 +108,7 @@ O payload é `{ _enterprise, _enterpriseId, data }`, com CPF, telefone e e-mail 
 | `supplier`                                          | `/purchase/v1/supplier`          | —                                        |
 | `bill_to_pay` / `bill_to_pay_detail`                | `/financial/v1/bills_to_pay`     | `?billId=`                               |
 | `stock_request` / `stock_request_detail`            | `/stock/v1/request` (open yes/no)| `/stock/v1/product_request?requestId=`   |
+| `stock_entry` / `stock_entry_detail`                | `/stock/v1/entry`               | `/stock/v1/product_entry?entryId=&pending=false` |
 | `purchase_budget` / `purchase_budget_detail`        | `/purchase/v1/budget`            | `?budgetId=`                             |
 | `purchase_order` / `purchase_order_detail`          | `/purchase/v1/purchase_order`    | `?orderId=`                              |
 | `service_order` / `service_order_detail`            | `/purchase/v1/service_order`     | `?orderId=`                              |
