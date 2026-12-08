@@ -799,3 +799,14 @@ As 524 linhas já estavam corretamente pendentes, portanto a flag de escrita per
 Commits: `22dc427`, `5197095` e `d6daa1b`. **Hipótese confirmada.**
 
 **Próximo passo:** propagar a apropriação nativa pelos vínculos solicitação → pedido → recebimento/NF-e → título e medir quantidade e valor financeiro efetivamente cobertos.
+
+
+## 2026-12-08 — Espera de autenticação assíncrona
+
+Hipótese: `domcontentloaded` já resolvido encerrava a corrida de espera antes da resposta do login. O coletor registrava falha em cerca de 3,5 segundos apesar do timeout declarado de 30 segundos.
+
+Alteração mínima: aguardar o desaparecimento do campo de senha por até 30 segundos, mantendo a verificação posterior e o resultado de falha se o formulário continuar visível. Nenhuma credencial, permissão ou escrita no Koper foi alterada.
+
+Validação local: typecheck e build aprovados; dois testes de regressão com página simulada aprovados (resposta tardia na mesma URL e timeout sem autenticação), além dos cinco testes existentes do espelho. A execução real no Railway ainda precisa confirmar ou descartar a hipótese.
+
+O serviço `koper-mirror` está configurado para `node dist/mirror-koper.js --write`, mas o redeploy anterior reutilizou a execução diária antiga, conforme logs. Um build novo deve confirmar o comando efetivo; a proteção contra a promoção antiga permanece ativa. Não aplicar o patch antigo pendente do audit-runner.

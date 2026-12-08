@@ -119,11 +119,10 @@ export async function performKoperLogin(
   // O Koper pode manter a aplicação autenticada no mesmo domínio e na mesma URL.
   // Por isso, a saída do formulário é detectada principalmente pelo desaparecimento
   // do campo de senha, e não apenas por mudança de hostname ou caminho.
-  await Promise.race([
-    password.waitFor({ state: "hidden", timeout: 30_000 }),
-    page.waitForLoadState("domcontentloaded", { timeout: 30_000 }),
-    page.waitForTimeout(30_000),
-  ]).catch(() => undefined);
+  // domcontentloaded pode já ter ocorrido antes do envio. Usá-lo em uma corrida
+  // encerrava a espera imediatamente em logins assíncronos na mesma página.
+  await password.waitFor({ state: "hidden", timeout: 30_000 })
+    .catch(() => undefined);
 
   await page.waitForTimeout(2_000);
 
