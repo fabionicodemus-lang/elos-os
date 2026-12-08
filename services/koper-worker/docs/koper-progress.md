@@ -822,3 +822,5 @@ A senha atualizada manualmente foi aplicada isoladamente ao coletor. A execuçã
 A interface autenticada confirmou que o botão real da Alma funciona. O seletor agora aciona o elemento com role button dentro do cartão da empresa, preservando a validação posterior do enterpriseId e o bloqueio de escritas operacionais. Typecheck aprovado; confirmação do seletor no coletor ainda pendente.
 
 A configuração antiga pendente do audit-runner foi arquivada fora do deploy. A revisão automática rejeitou recolocá-la na fila porque poderia reativar a promoção antiga em um deploy futuro. A configuração ativa desse serviço continua desligada.
+
+A execução com o seletor de botão ainda sofreu timeout de ponteiro no coletor. A seleção passa a usar Enter no botão nomeado e visível; isso usa a ativação padrão do controle sem `force` nem alteração de dados. A validação do enterpriseId continua obrigatória. Typecheck aprovado; resultado em produção precisa ser conferido antes de declarar a coleta Alma atualizada.

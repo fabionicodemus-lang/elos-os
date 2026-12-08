@@ -609,7 +609,9 @@ async function switchCompanyByInterface(page: Page, target: CompanyKey, activeLa
   // interceptar o clique no texto mesmo quando o botão está disponível.
   const action = card.getByRole("button", { name: /^Acessar esta empresa$/i, exact: true });
   if (!(await action.isVisible().catch(() => false))) throw new Error(`KOPER_MIRROR_COMPANY_ACTION_NOT_FOUND_${target}`);
-  await action.click();
+  // Enter usa a ativação nativa do botão e evita que avisos flutuantes do
+  // dashboard interceptem o ponteiro no viewport do coletor.
+  await action.press("Enter");
   await page.waitForTimeout(4_000);
 }
 
