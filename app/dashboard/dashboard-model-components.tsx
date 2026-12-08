@@ -100,7 +100,7 @@ export function ModelCard({
 export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
   if (!rows.length) return <div className="v20-empty">O gráfico aparecerá quando houver uma linha de base com atividades.</div>;
 
-  const width = Math.max(820, rows.length * 68 + 86);
+  const width = Math.max(410, rows.length * 34 + 86);
   const height = 220;
   const left = 86;
   const right = 0;
@@ -129,7 +129,7 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
             <polyline points={plannedPoints} className="v20-curve-planned" />
             {actualPoints ? <polyline points={actualPoints} className="v20-curve-actual" /> : null}
             {actualRows.map(({ row, index }) => <circle key={row.key} cx={x(index)} cy={y(Number(row.actual))} r="3.2" className="v20-curve-point"><title>{row.label} · realizado {Number(row.actual).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</title></circle>)}
-            {rows.map((row, index) => <text key={row.key} x={x(index)} y={height - 8} textAnchor="middle" className="v20-chart-month-label">{row.label}</text>)}
+            {rows.map((row, index) => <text key={row.key} x={x(index)} y={height - 8} textAnchor="middle" className="v20-chart-month-label"><title>{row.label}</title>{row.label.replace(/\s+de\s+/g, "/").replace(/\./g, "")}</text>)}
           </svg>
         </div>
         <table className="v20-curve-table" aria-label="Percentuais mensais de avanço físico">
