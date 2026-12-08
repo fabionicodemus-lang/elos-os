@@ -167,6 +167,18 @@ export const ENTITIES: EntitySpec[] = [
     detail: { path: "/stock/v1/product_request", idParam: "requestId", params: { group: "request" } },
   },
   {
+    name: "stock_entry",
+    list: {
+      path: "/stock/v1/entry",
+      params: { orderFlag: "asc", orderby: "stockMovementId" },
+      arrayKey: "entries",
+      totalKey: "amountEntry",
+      pageSize: 1000,
+      idKey: "stockMovementId",
+    },
+    detail: { path: "/stock/v1/product_entry", idParam: "entryId", params: { pending: "false" } },
+  },
+  {
     name: "purchase_budget",
     list: {
       path: "/purchase/v1/budget",
