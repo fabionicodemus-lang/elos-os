@@ -219,3 +219,12 @@ Estrutura confirmada para o código 3268 na primeira página:
 - abertura provavelmente controlada por listener JavaScript da linha.
 
 Para o próximo diagnóstico, o detalhe deve ser aberto clicando no `tr` pai enquanto a primeira página ainda está visível, antes da rolagem que carrega `offset=25`.
+
+
+## 2026-12-08 — Entradas de estoque no espelho diário
+
+- Listagem: GET `/stock/v1/entry`, `orderFlag=asc`, `orderby=stockMovementId`, páginas de 1.000 via `limit/offset`; array `entries`, total `amountEntry`, chave `stockMovementId`.
+- Detalhe: GET `/stock/v1/product_entry`, `entryId=<stockMovementId>`, `pending=false`; produtos em `products`, vínculos a NF-e e recibos, local de destino, data e usuário do movimento.
+- Entidades de destino: `mirror.stock_entry` e `mirror.stock_entry_detail`, com prefixo de empresa. O coletor apenas atualiza staging.
+- Coleta real: Bossa 1.075, Flow 1.739, Alma 146; todos os detalhes presentes, zero falhas e zero listas incompletas. Código `0c1f023e2f3c4341937b50e1a0f60714cd32806b`; execução `e5368f88-6c6f-4de4-ae5c-c846a6f4c00e`.
+- Flow: 206 entradas ausentes na fonte antiga; 91 entradas conciliadas originaram 93 recebimentos históricos e 167 itens. 115 entradas deste conjunto permanecem pendentes. Saldo físico atual depende também de saídas, consumos e transferências e ainda não foi conciliado.
