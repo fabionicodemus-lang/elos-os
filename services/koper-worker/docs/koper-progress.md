@@ -814,3 +814,11 @@ O serviço `koper-mirror` está configurado para `node dist/mirror-koper.js --wr
 Resultado real: commit publicado `e27d30f1dc344945cc391d60d6682413b41e18e6`, deployment `f364ea38-8002-4be1-8ae0-5151f22b6208`. A execução manual de 08/12/2026 às 14h55 (Brasília) confirmou o comando de espelho sem promoção operacional. O formulário continuou visível após a espera completa nas três empresas: zero entidades coletadas e zero registros gravados. A correção resolve a espera prematura, mas a hipótese de que isso restabeleceria a autenticação foi descartada. Não repetir tentativas automáticas sem novo diagnóstico ou correção do acesso configurado. As variáveis de usuário, senha e URL estão presentes; o conector de infraestrutura não revela seus valores. O navegador autenticado pelo usuário continua funcionando.
 
 Os relatórios atuais exportados pelo navegador permitiram conciliar 695 recebíveis do Alma e 3.804 do Flow, além de atualizar 103 baixas de contas do Flow. Os valores e vínculos foram tratados em lotes isolados com cópias anteriores, IDs estáveis e conferência posterior; isso não equivale a concluir a coleta de notas, pedidos, medições ou apropriações posteriores ao espelho de 26/11. Regras futuras de reajuste e anexos contratuais seguem pendentes. Não declarar a migração completa.
+
+## 2026-12-08 — Nova senha e seleção de empresa
+
+A senha atualizada manualmente foi aplicada isoladamente ao coletor. A execução `fa7b0e8b-b9b5-44ea-afa0-9dce9131126a` autenticou e concluiu 50 entidades de Bossa e Flow: 47.389 registros listados, 775 inseridos e 2.373 atualizados no espelho, sem promoção operacional. Duas NF-e antigas do Flow retornaram HTTP 500. A etapa Alma falhou ao clicar no span do botão de troca de empresa.
+
+A interface autenticada confirmou que o botão real da Alma funciona. O seletor agora aciona o elemento com role button dentro do cartão da empresa, preservando a validação posterior do enterpriseId e o bloqueio de escritas operacionais. Typecheck aprovado; confirmação do seletor no coletor ainda pendente.
+
+A configuração antiga pendente do audit-runner foi arquivada fora do deploy. A revisão automática rejeitou recolocá-la na fila porque poderia reativar a promoção antiga em um deploy futuro. A configuração ativa desse serviço continua desligada.

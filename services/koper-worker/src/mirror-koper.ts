@@ -605,7 +605,9 @@ async function switchCompanyByInterface(page: Page, target: CompanyKey, activeLa
   const exact = new RegExp(`^${COMPANIES[target].label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
   const card = page.locator('[data-testid="multiCompaniesModal"]').filter({ has: page.getByText(exact, { exact: true }) }).first();
   if (!(await card.isVisible().catch(() => false))) throw new Error(`KOPER_MIRROR_COMPANY_CARD_NOT_FOUND_${target}`);
-  const action = card.getByText(/^Acessar esta empresa$/i, { exact: true }).last();
+  // Aciona o botão, não o span do rótulo: a camada visual do modal pode
+  // interceptar o clique no texto mesmo quando o botão está disponível.
+  const action = card.getByRole("button", { name: /^Acessar esta empresa$/i, exact: true });
   if (!(await action.isVisible().catch(() => false))) throw new Error(`KOPER_MIRROR_COMPANY_ACTION_NOT_FOUND_${target}`);
   await action.click();
   await page.waitForTimeout(4_000);
