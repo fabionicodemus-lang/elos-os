@@ -103,6 +103,8 @@ type ScheduleMeasurement = {
   created_at: string;
 };
 type ScheduleWeight = { service_id: string; physical_weight_percent: number; distribution_method: "quantity" | "cost" | "duration" | "equal" };
+type BudgetStage = { code: string; name: string };
+
 type EngineeringService = { id: string; code: string; description: string; group_code: string | null };
 type PhysicalSnapshot = { planned: number; actual: number; delayed: number; forecastIso: string | null; baseline: string };
 type QualityInspection = {
@@ -292,10 +294,12 @@ function buildStageRows(
   measurements: ScheduleMeasurement[],
   activityWeights: Map<string, number>,
   services: EngineeringService[],
+  stages: BudgetStage[],
   today: string,
   baseline: Baseline | null,
 ): StageProgressRow[] {
   const serviceMap = new Map(services.map((service) => [service.id, service]));
+  const stageNames = new Map(stages.map(stage => [stage.code, stage.name]));
   const grouped = new Map<string, ScheduleActivity[]>();
   activities.filter((activity) => activity.record_status === "active").forEach((activity) => {
     const service = activity.service_id ? serviceMap.get(activity.service_id) : null;
@@ -306,7 +310,9 @@ function buildStageRows(
   return [...grouped.entries()]
     .map(([key, rows]) => {
       const snapshot = calculatePhysicalSnapshot(rows, measurements, activityWeights, today, baseline);
-      return { key, label: key.replace(/\s*•\s*/g, " · "), planned: snapshot.planned, actual: snapshot.actual };
+      const name = stageNames.get(key);
+      const label = name ? `${key} · ${name}` : services.find(service => service.code === key)?.description || (/^[\d.]+$/.test(key) ? `Etapa ${key} (nome não cadastrado)` : key.replace(/\s*•\s*/g, " · "));
+      return { key, label, planned: snapshot.planned, actual: snapshot.actual };
     })
     .sort((a, b) => b.planned - a.planned || b.actual - a.actual)
     .slice(0, 7);
@@ -476,6 +482,15 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     ? budgets.find((item) => item.id === selectedBaseline.budget_id) ?? null
     : budgets.find((item) => item.status === "approved") ?? budgets[0] ?? null;
 
+  const budgetStagesPromise = selectedBudget && projectId && can("schedule.view")
+    ? fetchAllRows<BudgetStage>(async (from, to) => {
+      const { data, error } = await supabase.from("engineering_budget_groups")
+        .select("code,name").eq("company_id", activeCompany.id).eq("project_id", projectId)
+        .eq("budget_id", selectedBudget.id).order("sort_order").range(from, to);
+      return { data: (data ?? []) as BudgetStage[], error };
+    })
+    : emptyResult<BudgetStage>();
+
   const [activitiesResult, measurementsResult, weightsResult, budgetItemsResult] = selectedBaseline && projectId
     ? await Promise.all([
       fetchAllRows<ScheduleActivity>(async (from, to) => {
@@ -520,12 +535,13 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
         : await emptyResult<BudgetItem>(),
     ];
 
+  const budgetStagesResult = await budgetStagesPromise;
   const activities = activitiesResult.data;
   const measurements = measurementsResult.data;
   const activityWeights = calculateActivityWeights(activities, weightsResult.data);
   const physical = calculatePhysicalSnapshot(activities, measurements, activityWeights, today, selectedBaseline);
   const physicalMonths = buildPhysicalMonths(activities, measurements, activityWeights, selectedBaseline, today);
-  const stageRows = buildStageRows(activities, measurements, activityWeights, services, today, selectedBaseline);
+  const stageRows = buildStageRows(activities, measurements, activityWeights, services, budgetStagesResult.data, today, selectedBaseline);
   const cashMonths = historyUnavailable ? null : buildCashFlowMonths(payables, receivables, paymentHistory, today);
   const activeQuality = qualityInspections.filter((item) => item.status !== "cancelled");
   const pendingQuality = activeQuality.filter((item) => ["pending", "in_progress"].includes(item.status));
@@ -759,7 +775,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
         <ModelCard title="Pontos críticos" subtitle={`${risks.length || 1} indicador(es) automático(s)`} span={4}><CriticalPoints risks={risks} /></ModelCard>
       </div>}
 
-      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetItemsResult.error || qualityResult.error)
+      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetItemsResult.error || qualityResult.error || budgetStagesResult.error)
         ? <div className="dashboard-data-note">Alguns indicadores não puderam ser carregados. Os demais dados continuam disponíveis normalmente.</div>
         : null}
       <span className="dashboard-context-note">Contexto atual: {activeProject ? `${activeProject.code ? `${activeProject.code} · ` : ""}${activeProject.name}` : activeCompany.name}</span>
