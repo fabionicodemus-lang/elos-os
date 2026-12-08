@@ -102,13 +102,14 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
 
   const width = Math.max(820, rows.length * 68 + 86);
   const height = 220;
-  const left = 46;
-  const right = 18;
+  const left = 86;
+  const right = 0;
   const top = 18;
   const bottom = 30;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
-  const x = (index: number) => left + (rows.length === 1 ? plotWidth / 2 : plotWidth * index / (rows.length - 1));
+  const monthWidth = plotWidth / rows.length;
+  const x = (index: number) => left + monthWidth * (index + 0.5);
   const y = (value: number) => top + plotHeight * (1 - clamp(value) / 100);
   const plannedPoints = rows.map((row, index) => `${x(index).toFixed(1)},${y(row.planned).toFixed(1)}`).join(" ");
   const actualRows = rows.map((row, index) => ({ row, index })).filter((item) => item.row.actual !== null);
@@ -116,28 +117,34 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
   const currentIndex = rows.findIndex((row) => row.current);
 
   return <>
-    <div className="v20-legend"><span><i />Realizado</span><span><i className="planned" />Previsto</span><span><i className="today" />Posição atual</span></div>
     <div className="v20-curve-scroll">
-      <div className="v20-curve-chart" style={{ minWidth: width }}>
-        <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Curva S de avanço físico previsto e realizado">
-          {[0, 25, 50, 75, 100].map((value) => <g key={value}>
-            <line x1={left} y1={y(value)} x2={width - right} y2={y(value)} className="v20-chart-grid-line" />
-            <text x={left - 7} y={y(value) + 3} textAnchor="end" className="v20-chart-axis-label">{value}%</text>
-          </g>)}
-          {currentIndex >= 0 ? <line x1={x(currentIndex)} y1={top} x2={x(currentIndex)} y2={height - bottom} className="v20-chart-today-line" /> : null}
-          <polyline points={plannedPoints} className="v20-curve-planned" />
-          {actualPoints ? <polyline points={actualPoints} className="v20-curve-actual" /> : null}
-          {actualRows.map(({ row, index }) => <circle key={row.key} cx={x(index)} cy={y(Number(row.actual))} r="3.2" className="v20-curve-point"><title>{row.label} · realizado {Number(row.actual).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</title></circle>)}
-          {rows.map((row, index) => <text key={row.key} x={x(index)} y={height - 8} textAnchor="middle" className="v20-chart-month-label">{row.label}</text>)}
-        </svg>
+      <div className="v20-curve-content" style={{ minWidth: width }}>
+        <div className="v20-curve-chart">
+          <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Curva S de avanço físico previsto e realizado">
+            {[0, 25, 50, 75, 100].map((value) => <g key={value}>
+              <line x1={left} y1={y(value)} x2={width - right} y2={y(value)} className="v20-chart-grid-line" />
+              <text x={left - 7} y={y(value) + 3} textAnchor="end" className="v20-chart-axis-label">{value}%</text>
+            </g>)}
+            {currentIndex >= 0 ? <line x1={x(currentIndex)} y1={top} x2={x(currentIndex)} y2={height - bottom} className="v20-chart-today-line" /> : null}
+            <polyline points={plannedPoints} className="v20-curve-planned" />
+            {actualPoints ? <polyline points={actualPoints} className="v20-curve-actual" /> : null}
+            {actualRows.map(({ row, index }) => <circle key={row.key} cx={x(index)} cy={y(Number(row.actual))} r="3.2" className="v20-curve-point"><title>{row.label} · realizado {Number(row.actual).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</title></circle>)}
+            {rows.map((row, index) => <text key={row.key} x={x(index)} y={height - 8} textAnchor="middle" className="v20-chart-month-label">{row.label}</text>)}
+          </svg>
+        </div>
+        <table className="v20-curve-table" aria-label="Percentuais mensais de avanço físico">
+          <colgroup>
+            <col style={{ width: `${left / width * 100}%` }} />
+            {rows.map(row => <col key={row.key} style={{ width: `${monthWidth / width * 100}%` }} />)}
+          </colgroup>
+          <tbody>
+            <tr><th scope="row">Previsto</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.planned.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</td>)}</tr>
+            <tr><th scope="row">Realizado</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.actual === null ? "—" : `${row.actual.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</td>)}</tr>
+          </tbody>
+        </table>
       </div>
-      <table className="v20-curve-table">
-        <tbody>
-          <tr><th>Previsto</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.planned.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</td>)}</tr>
-          <tr><th>Realizado</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.actual === null ? "—" : `${row.actual.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</td>)}</tr>
-        </tbody>
-      </table>
     </div>
+    <div className="v20-legend"><span><i />Realizado</span><span><i className="planned" />Previsto</span><span><i className="today" />Posição atual</span></div>
   </>;
 }
 
