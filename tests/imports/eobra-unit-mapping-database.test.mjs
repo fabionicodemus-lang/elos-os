@@ -74,7 +74,7 @@ const identity = native => Object.fromEntries(Object.entries(native).filter(([ke
 test("explicit unit reconciliation binds physical identity without overwriting an existing catalog", async t => {
   const db = await fixture();
   try {
-    for (const suffix of ["_finance_partial_settlements.sql", "_eobra_snapshot_promotion.sql", "_commercial_sale_units_eobra.sql", "_eobra_snapshot_resumable.sql", "_eobra_snapshot_parts.sql", "_eobra_snapshot_unit_mapping.sql", "_eobra_resolve_native_targets_once.sql"]) await applyMigration(db, suffix);
+    for (const suffix of ["_finance_partial_settlements.sql", "_eobra_snapshot_promotion.sql", "_commercial_sale_units_eobra.sql", "_eobra_snapshot_resumable.sql", "_eobra_snapshot_parts.sql", "_eobra_snapshot_unit_mapping.sql", "_eobra_resolve_native_targets_once.sql", "_eobra_unknown_historical_unit_status.sql"]) await applyMigration(db, suffix);
 
     await t.test("a label mismatch never implies CREATE and direct state writes cannot bypass the decision", async () => {
       await seedUnit(db, "701");
@@ -226,5 +226,34 @@ test("explicit unit reconciliation binds physical identity without overwriting a
       const flags = (await db.query("select proname,prosecdef,proconfig,has_function_privilege('anon',oid,'EXECUTE') anon from pg_proc where proname in('confirm_eobra_snapshot_unit_map','eobra_snapshot_unit_options','eobra_snapshot_multi_unit_supported')")).rows;
       assert.ok(flags.every(f => !f.prosecdef && !f.anon && f.proconfig?.some(value => value.startsWith("search_path="))));
     });
+    await t.test("unknown source status permits only cancelled-sale reuse and preserves reserved stock", async () => {
+      const target=await seedUnit(db,"H-1005");
+      await db.query("update public.units set status='reserved' where id=$1",[target]);
+      const before=(await db.query("select * from public.units where id=$1",[target])).rows[0];
+      const items=commercial("historical","Ap H-1005");
+      items.find(x=>x.entity==='unit').normalized.status='unknown';
+      items.find(x=>x.entity==='sale').normalized.status='cancelled';
+      const id=await load(db,items);
+      await confirm(db,id,{"unit-historical":await reuse(db,id,target,"H-1005")});
+      await seal(db,id); await promote(db,id);
+      assert.deepEqual((await db.query("select * from public.units where id=$1",[target])).rows[0],before);
+      const sale=(await db.query("select * from public.sales where source_id=$1",["unit-fixture.eobra.com.br|sale|sale-historical"])).rows[0];
+      assert.equal(sale.status,'cancelled'); assert.equal(sale.unit_id,target);
+    });
+
+    await t.test("unknown unit status blocks creation and active-sale reuse", async () => {
+      for(const action of ['create','reuse']) {
+        const items=commercial('unknown-'+action,'Unknown '+action);
+        items.find(x=>x.entity==='unit').normalized.status='unknown';
+        if(action==='create')items.find(x=>x.entity==='sale').normalized.status='cancelled';
+        const id=await load(db,items);
+        const choice=action==='create'?{action:'create'}:await reuse(db,id,await seedUnit(db,'Unknown '+action),'Unknown '+action);
+        await confirm(db,id,{['unit-unknown-'+action]:choice});
+        const record=(await db.query("select id from public.eobra_migration_records where run_id=$1 and entity='unit'",[id])).rows[0];
+        const errors=(await db.query('select public.eobra_snapshot_record_errors($1) errors',[record.id])).rows[0].errors;
+        assert.ok(errors.some(x=>x.includes('exclusivamente para venda cancelada')));
+      }
+    });
+
   } finally { await db.close(); }
 });

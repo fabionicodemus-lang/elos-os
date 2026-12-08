@@ -34,6 +34,8 @@ A mesma confirmação pode ser repetida com segurança após perda de resposta. 
 
 ## Rótulos históricos e divergências de inventário
 
+Uma unidade citada exclusivamente por vendas canceladas pode trazer `status: "unknown"` quando a origem não informa sua situação comercial. Nesse caso, a promoção exige `reuse` confirmado para um cadastro existente na mesma empresa e obra, com o hash de identidade vigente. `create`, unidade sem venda cancelada e vínculos com vendas ativas ou rascunhos são bloqueados. O estado desconhecido nunca é gravado em `units`, e a venda cancelada não altera a situação comercial do cadastro reaproveitado.
+
 Dois rótulos distintos com o mesmo ID da fonte precisam conservar suas evidências históricas, mas não representam automaticamente duas unidades físicas. Inversamente, IDs de origem distintos não podem ser reunidos apenas porque seus códigos parecem semelhantes. Divergências entre o inventário existente e a lista coletada exigem decisão individual. Unidades nativas sem correspondência na coleta permanecem fora das ações deste importador.
 
 ## Verificação
