@@ -5,6 +5,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { buildDashboardPhysicalMonths, calculateDashboardActivityWeights } from "@/lib/dashboard-physical-curve.mjs";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { createClient } from "@/lib/supabase/server";
 import { bootstrapWorkspace } from "./actions";
@@ -20,7 +21,6 @@ import {
   compactDashboardMoney,
   type CashFlowMonth,
   type DashboardRisk,
-  type PhysicalMonth,
   type StageProgressRow,
 } from "./dashboard-model-components";
 import { ReportPrintButton } from "@/components/report/report-print-button";
@@ -82,7 +82,7 @@ type PurchaseOrderRow = {
 };
 type Budget = { id: string; code: string; name: string; version: string; status: string; updated_at: string };
 type BudgetItem = { id: string; budget_id: string; total_direct_cost: number; status: string };
-type Baseline = { id: string; budget_id: string; code: string; name: string; version: string; status: string; updated_at: string };
+type Baseline = { work_on_saturday: boolean; id: string; budget_id: string; code: string; name: string; version: string; status: string; updated_at: string };
 type ScheduleActivity = {
   id: string;
   baseline_id: string;
@@ -99,6 +99,7 @@ type ScheduleMeasurement = {
   activity_id: string;
   measurement_date: string;
   progress_percent: number;
+  current_start: string | null;
   current_finish: string | null;
   created_at: string;
 };
@@ -159,13 +160,6 @@ function emptyResult<T>() {
   return Promise.resolve({ data: [] as T[], error: null });
 }
 
-function normalized(values: number[]) {
-  const total = values.reduce((sum, value) => sum + value, 0);
-  if (!values.length) return [];
-  if (total <= 0) return values.map(() => 100 / values.length);
-  return values.map((value) => value / total * 100);
-}
-
 function plannedProgress(activity: ScheduleActivity, selectedDate: string) {
   const date = parseDate(selectedDate);
   const start = parseDate(activity.planned_start);
@@ -175,42 +169,6 @@ function plannedProgress(activity: ScheduleActivity, selectedDate: string) {
   const total = Math.max(1, Math.round((finish.getTime() - start.getTime()) / DAY_MS) + 1);
   const elapsed = Math.max(0, Math.round((date.getTime() - start.getTime()) / DAY_MS) + 1);
   return Math.min(100, elapsed / total * 100);
-}
-
-function distributionValue(activity: ScheduleActivity, method: ScheduleWeight["distribution_method"]) {
-  if (method === "equal") return 1;
-  if (method === "cost") return Math.max(0, Number(activity.planned_cost));
-  if (method === "duration") return Math.max(0, Number(activity.duration_days));
-  return Math.max(0, Number(activity.quantity_snapshot));
-}
-
-function calculateActivityWeights(activities: ScheduleActivity[], weights: ScheduleWeight[]) {
-  const active = activities.filter((activity) => activity.record_status === "active");
-  const groups = new Map<string, ScheduleActivity[]>();
-  active.forEach((activity) => {
-    const key = activity.service_id ?? `activity:${activity.id}`;
-    groups.set(key, [...(groups.get(key) ?? []), activity]);
-  });
-  const entries = [...groups.entries()];
-  const allLinked = active.every((activity) => Boolean(activity.service_id));
-  const configured = allLinked && weights.length === entries.length && Math.abs(weights.reduce((sum, item) => sum + Number(item.physical_weight_percent), 0) - 100) <= 0.01;
-  const configuredMap = new Map(weights.map((item) => [item.service_id, item]));
-  const groupCosts = entries.map(([, rows]) => rows.reduce((sum, row) => sum + Math.max(0, Number(row.planned_cost)), 0));
-  const groupDurations = entries.map(([, rows]) => rows.reduce((sum, row) => sum + Math.max(1, Number(row.duration_days)), 0));
-  const suggestions = normalized(groupCosts.reduce((sum, value) => sum + value, 0) > 0 ? groupCosts : groupDurations);
-  const activityWeights = new Map<string, number>();
-
-  entries.forEach(([groupKey, rows], groupIndex) => {
-    const current = configured ? configuredMap.get(groupKey) : null;
-    const groupWeight = Number(current?.physical_weight_percent ?? suggestions[groupIndex] ?? 0);
-    const method = current?.distribution_method ?? "quantity";
-    let values = rows.map((activity) => distributionValue(activity, method));
-    if (values.reduce((sum, value) => sum + value, 0) <= 0) values = rows.map((activity) => Math.max(1, Number(activity.duration_days)));
-    const total = values.reduce((sum, value) => sum + value, 0) || rows.length || 1;
-    rows.forEach((activity, index) => activityWeights.set(activity.id, groupWeight * values[index] / total));
-  });
-
-  return activityWeights;
 }
 
 function calculatePhysicalSnapshot(
@@ -241,38 +199,6 @@ function calculatePhysicalSnapshot(
   return { planned, actual, delayed, forecastIso, baseline: `${baseline.code} · ${baseline.version}` };
 }
 
-function buildPhysicalMonths(
-  activities: ScheduleActivity[],
-  measurements: ScheduleMeasurement[],
-  activityWeights: Map<string, number>,
-  baseline: Baseline | null,
-  today: string,
-): PhysicalMonth[] {
-  const active = activities.filter((activity) => activity.record_status === "active");
-  if (!baseline || !active.length) return [];
-  const first = active.map((item) => item.planned_start).sort()[0];
-  const last = active.map((item) => item.planned_finish).sort().at(-1);
-  if (!first || !last) return [];
-  const rows: PhysicalMonth[] = [];
-  let cursor = `${first.slice(0, 7)}-01`;
-  const limit = `${last.slice(0, 7)}-01`;
-  let guard = 0;
-  while (cursor <= limit && guard < 48) {
-    const selectedDate = monthEnd(cursor);
-    const snapshot = calculatePhysicalSnapshot(active, measurements, activityWeights, selectedDate, baseline);
-    const current = monthKey(cursor) === monthKey(today);
-    rows.push({
-      key: monthKey(cursor),
-      label: monthLabel(cursor),
-      planned: snapshot.planned,
-      actual: selectedDate <= today || current ? snapshot.actual : null,
-      current,
-    });
-    cursor = addMonths(cursor, 1);
-    guard += 1;
-  }
-  return rows;
-}
 
 function buildCashFlowMonths(payables: PayableRow[], receivables: ReceivableRow[], history: Map<string, FinancialPaymentEvent[]>, today: string): CashFlowMonth[] {
   const start = addMonths(`${today.slice(0, 7)}-01`, -3);
@@ -414,7 +340,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     : null;
   if (budgetsPromise && projectId) budgetsPromise = budgetsPromise.eq("project_id", projectId);
   const baselinesPromise = can("schedule.view") && projectId
-    ? supabase.from("engineering_schedule_baselines").select("id,budget_id,code,name,version,status,updated_at")
+    ? supabase.from("engineering_schedule_baselines").select("id,budget_id,code,name,version,status,updated_at,work_on_saturday")
       .eq("company_id", activeCompany.id).eq("project_id", projectId).neq("status", "archived").order("updated_at", { ascending: false }).limit(100)
     : null;
   const servicesPromise = can("schedule.view")
@@ -496,14 +422,14 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
       fetchAllRows<ScheduleActivity>(async (from, to) => {
         const { data, error } = await supabase.from("engineering_schedule_activities")
           .select("id,baseline_id,service_id,quantity_snapshot,duration_days,planned_start,planned_finish,planned_cost,record_status")
-          .eq("company_id", activeCompany.id).eq("project_id", projectId).eq("baseline_id", selectedBaseline.id).eq("record_status", "active").range(from, to);
+          .eq("company_id", activeCompany.id).eq("project_id", projectId).eq("baseline_id", selectedBaseline.id).eq("record_status", "active").order("id").range(from, to);
         return { data: (data ?? []) as ScheduleActivity[], error };
       }),
       fetchAllRows<ScheduleMeasurement>(async (from, to) => {
         const { data, error } = await supabase.from("engineering_schedule_progress_measurements")
-          .select("id,activity_id,measurement_date,progress_percent,current_finish,created_at")
+          .select("id,activity_id,measurement_date,progress_percent,current_start,current_finish,created_at")
           .is("voided_at", null)
-        .eq("company_id", activeCompany.id).eq("project_id", projectId).order("measurement_date").order("created_at").range(from, to);
+        .eq("company_id", activeCompany.id).eq("project_id", projectId).eq("baseline_id", selectedBaseline.id).order("measurement_date").order("created_at").order("id").range(from, to);
         return { data: (data ?? []) as ScheduleMeasurement[], error };
       }),
       fetchAllRows<ScheduleWeight>(async (from, to) => {
@@ -538,9 +464,9 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const budgetStagesResult = await budgetStagesPromise;
   const activities = activitiesResult.data;
   const measurements = measurementsResult.data;
-  const activityWeights = calculateActivityWeights(activities, weightsResult.data);
+  const activityWeights = calculateDashboardActivityWeights(activities, weightsResult.data);
   const physical = calculatePhysicalSnapshot(activities, measurements, activityWeights, today, selectedBaseline);
-  const physicalMonths = buildPhysicalMonths(activities, measurements, activityWeights, selectedBaseline, today);
+  const physicalMonths = selectedBaseline ? buildDashboardPhysicalMonths({ activities, measurements, serviceWeights: weightsResult.data, today, workOnSaturday: selectedBaseline.work_on_saturday }) : [];
   const stageRows = buildStageRows(activities, measurements, activityWeights, services, budgetStagesResult.data, today, selectedBaseline);
   const cashMonths = historyUnavailable ? null : buildCashFlowMonths(payables, receivables, paymentHistory, today);
   const activeQuality = qualityInspections.filter((item) => item.status !== "cancelled");
@@ -767,7 +693,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
           </Link>
         </> : null}
 
-        {can("schedule.view") ? <ModelCard title="Avanço físico — curva S e planilha mensal" subtitle="% acumulado · previsto versus realizado" href="/execucao/cronograma" linkLabel="Abrir controle do cronograma" span={12}><PhysicalCurve rows={physicalMonths} /></ModelCard> : null}
+        {can("schedule.view") ? <ModelCard title="Avanço físico — curva S e planilha mensal" subtitle="% acumulado · previsto, realizado e reprogramado" href="/execucao/cronograma" linkLabel="Abrir controle do cronograma" span={12}><PhysicalCurve rows={physicalMonths} /></ModelCard> : null}
         {can("payables.view") || can("receivables.view") ? <ModelCard title="Fluxo de caixa" subtitle="3 meses anteriores + 6 meses projetados" href="/financeiro/fluxo-de-caixa" linkLabel="Abrir fluxo completo" span={8}>{cashMonths ? <CashFlowChart rows={cashMonths} money={money} /> : <p role="status" className="dashboard-data-note">Histórico financeiro temporariamente indisponível. Atualize a página para tentar novamente.</p>}</ModelCard> : null}
         {can("sales.view") || can("projects.view") ? <ModelCard title="Comercial" subtitle="Unidades e VGV" href="/comercial/vendas" linkLabel="Abrir vendas" span={4}><CommercialSummary available={availableUnits.length} reserved={reservedCount} barter={barterCount} sold={soldUnits.length} total={activeUnits.length} vgvSold={Number(salesSummary.total_amount ?? 0)} vgvAvailable={vgvAvailable} money={money} /></ModelCard> : null}
         {can("schedule.view") ? <ModelCard title="Avanço por etapa" subtitle="Realizado versus meta prevista" href="/execucao/cronograma" linkLabel="Ver cronograma" span={5}><StageProgress rows={stageRows} /></ModelCard> : null}

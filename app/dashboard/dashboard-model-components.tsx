@@ -14,6 +14,7 @@ export type PhysicalMonth = {
   label: string;
   planned: number;
   actual: number | null;
+  reprogrammed?: number | null;
   current?: boolean;
 };
 
@@ -114,20 +115,24 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
   const plannedPoints = rows.map((row, index) => `${x(index).toFixed(1)},${y(row.planned).toFixed(1)}`).join(" ");
   const actualRows = rows.map((row, index) => ({ row, index })).filter((item) => item.row.actual !== null);
   const actualPoints = actualRows.map(({ row, index }) => `${x(index).toFixed(1)},${y(Number(row.actual)).toFixed(1)}`).join(" ");
+  const reprogrammedRows = rows.map((row, index) => ({ row, index })).filter(item => item.row.reprogrammed != null);
+  const reprogrammedPoints = reprogrammedRows.map(({ row, index }) => `${x(index).toFixed(1)},${y(Number(row.reprogrammed)).toFixed(1)}`).join(" ");
   const currentIndex = rows.findIndex((row) => row.current);
 
   return <>
     <div className="v20-curve-scroll">
       <div className="v20-curve-content" style={{ minWidth: width }}>
         <div className="v20-curve-chart">
-          <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Curva S de avanço físico previsto e realizado">
+          <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Curva S de avanço físico previsto, realizado e reprogramado">
             {[0, 25, 50, 75, 100].map((value) => <g key={value}>
               <line x1={left} y1={y(value)} x2={width - right} y2={y(value)} className="v20-chart-grid-line" />
               <text x={left - 7} y={y(value) + 3} textAnchor="end" className="v20-chart-axis-label">{value}%</text>
             </g>)}
             {currentIndex >= 0 ? <line x1={x(currentIndex)} y1={top} x2={x(currentIndex)} y2={height - bottom} className="v20-chart-today-line" /> : null}
             <polyline points={plannedPoints} className="v20-curve-planned" />
+            {reprogrammedPoints ? <polyline points={reprogrammedPoints} className="v20-curve-reprogrammed" /> : null}
             {actualPoints ? <polyline points={actualPoints} className="v20-curve-actual" /> : null}
+            {reprogrammedRows.filter(({ row }) => !row.current).map(({ row, index }) => <circle key={row.key} cx={x(index)} cy={y(Number(row.reprogrammed))} r="2.8" className="v20-curve-reprogrammed-point"><title>{row.label} · reprogramado {Number(row.reprogrammed).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</title></circle>)}
             {actualRows.map(({ row, index }) => <circle key={row.key} cx={x(index)} cy={y(Number(row.actual))} r="3.2" className="v20-curve-point"><title>{row.label} · realizado {Number(row.actual).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</title></circle>)}
             {rows.map((row, index) => <text key={row.key} x={x(index)} y={height - 8} textAnchor="middle" className="v20-chart-month-label"><title>{row.label}</title>{row.label.replace(/\s+de\s+/g, "/").replace(/\./g, "")}</text>)}
           </svg>
@@ -140,11 +145,12 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
           <tbody>
             <tr><th scope="row">Previsto</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.planned.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%</td>)}</tr>
             <tr><th scope="row">Realizado</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.actual === null ? "—" : `${row.actual.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</td>)}</tr>
+            <tr className="v20-reprogrammed-row"><th scope="row">Reprogramado</th>{rows.map((row) => <td key={row.key} className={row.current ? "today" : ""}>{row.reprogrammed == null ? "—" : `${row.reprogrammed.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</td>)}</tr>
           </tbody>
         </table>
       </div>
     </div>
-    <div className="v20-legend"><span><i />Realizado</span><span><i className="planned" />Previsto</span><span><i className="today" />Posição atual</span></div>
+    <div className="v20-legend"><span><i />Realizado</span><span><i className="planned" />Previsto</span><span><i className="reprogrammed" />Reprogramado</span><span><i className="today" />Posição atual</span></div>
   </>;
 }
 
