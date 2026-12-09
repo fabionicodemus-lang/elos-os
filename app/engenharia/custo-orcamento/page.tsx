@@ -18,6 +18,7 @@ import { ReportPrintButton } from "@/components/report/report-print-button";
 import { buildCostVsBudgetSpec } from "@/lib/reports/builders/engineering-cost.mjs";
 import { loadReportBranding } from "@/lib/reports/branding";
 import { todayInBrazil } from "@/lib/reports/format.mjs";
+import { resolveCostGroup } from "@/lib/cost-vs-budget/group-by-code.mjs";
 import {
   CostVsBudgetExpansionProvider,
   CostVsBudgetServiceRow,
@@ -238,7 +239,6 @@ export default async function CostVsBudgetPage({
     hierarchyErrors.push(...titleContext.errors);
   }
 
-  const groupById = new Map(budgetGroups.map((group) => [group.id, group]));
   const itemByServiceId = new Map<string, BudgetHierarchyItem>();
   budgetHierarchyItems
     .filter((item) => item.service_id)
@@ -251,10 +251,11 @@ export default async function CostVsBudgetPage({
     .map<DisplayRow>((row) => {
       const rowWithService = row as CostVsBudgetRow & { serviceId: string | null };
       const budgetItem = rowWithService.serviceId ? itemByServiceId.get(rowWithService.serviceId) : null;
-      const group = budgetItem?.group_id ? groupById.get(budgetItem.group_id) : null;
+      const displayCode = budgetItem?.code?.trim() || row.code;
+      const group = resolveCostGroup(displayCode, budgetItem?.group_id, budgetGroups);
       return {
         ...row,
-        displayCode: budgetItem?.code?.trim() || row.code,
+        displayCode,
         displayName: budgetItem?.description?.trim() || row.name,
         groupId: group?.id ?? null,
         groupCode: group?.code ?? null,
@@ -265,8 +266,8 @@ export default async function CostVsBudgetPage({
     })
     .sort((a, b) => a.groupSortOrder - b.groupSortOrder
       || compareCodes(a.groupCode ?? "999999", b.groupCode ?? "999999")
-      || a.itemSortOrder - b.itemSortOrder
-      || compareCodes(a.displayCode, b.displayCode));
+      || compareCodes(a.displayCode, b.displayCode)
+      || a.itemSortOrder - b.itemSortOrder);
 
   const query = (params.q ?? "").trim().toLowerCase();
   const status = Object.keys(statusLabels).includes(params.status ?? "") ? params.status! : "";
