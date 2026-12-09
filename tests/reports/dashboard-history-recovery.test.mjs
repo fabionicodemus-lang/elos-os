@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import * as physicalCurve from '../../lib/dashboard-physical-curve.mjs';
+import * as stages from '../../lib/dashboard-stages.mjs';
 import * as balances from '../../lib/finance/title-balances.mjs';
 const require = createRequire(import.meta.url);
 
@@ -42,6 +43,7 @@ async function dashboard(fail) {
   const page = load('../../app/dashboard/model-dashboard.tsx',{
     '@/lib/finance/title-balances.mjs':balances,
     '@/lib/dashboard-physical-curve.mjs':physicalCurve,
+    '@/lib/dashboard-stages.mjs':stages,
     '@/lib/finance/payment-history':finance,
     './payment-history':loader,
     './budget-data':{loadDashboardBudget:async()=>({data:null,unavailable:false})},
