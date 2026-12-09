@@ -7,6 +7,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { buildDashboardPhysicalMonths, calculateDashboardActivityWeights } from "@/lib/dashboard-physical-curve.mjs";
+import { groupDashboardStages } from "@/lib/dashboard-stages.mjs";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { createClient } from "@/lib/supabase/server";
 import { bootstrapWorkspace } from "./actions";
@@ -80,10 +81,12 @@ type PurchaseOrderRow = {
   received_amount: number;
   expected_delivery_date: string | null;
 };
-type Budget = { id: string; code: string; name: string; version: string; status: string; updated_at: string };
 type Baseline = { work_on_saturday: boolean; id: string; budget_id: string; code: string; name: string; version: string; status: string; updated_at: string };
 type ScheduleActivity = {
   id: string;
+  code: string;
+  name: string;
+  sort_order: number;
   baseline_id: string;
   service_id: string | null;
   quantity_snapshot: number;
@@ -103,7 +106,6 @@ type ScheduleMeasurement = {
   created_at: string;
 };
 type ScheduleWeight = { service_id: string; physical_weight_percent: number; distribution_method: "quantity" | "cost" | "duration" | "equal" };
-type BudgetStage = { code: string; name: string };
 
 type EngineeringService = { id: string; code: string; description: string; group_code: string | null };
 type PhysicalSnapshot = { planned: number; actual: number; delayed: number; forecastIso: string | null; baseline: string };
@@ -219,28 +221,13 @@ function buildStageRows(
   measurements: ScheduleMeasurement[],
   activityWeights: Map<string, number>,
   services: EngineeringService[],
-  stages: BudgetStage[],
   today: string,
   baseline: Baseline | null,
 ): StageProgressRow[] {
-  const serviceMap = new Map(services.map((service) => [service.id, service]));
-  const stageNames = new Map(stages.map(stage => [stage.code, stage.name]));
-  const grouped = new Map<string, ScheduleActivity[]>();
-  activities.filter((activity) => activity.record_status === "active").forEach((activity) => {
-    const service = activity.service_id ? serviceMap.get(activity.service_id) : null;
-    const key = service?.group_code || service?.code || "Outras atividades";
-    grouped.set(key, [...(grouped.get(key) ?? []), activity]);
+  return groupDashboardStages(activities, services).map(({ key, label, activities: rows }) => {
+    const snapshot = calculatePhysicalSnapshot(rows, measurements, activityWeights, today, baseline);
+    return { key, label, planned: snapshot.planned, actual: snapshot.actual };
   });
-
-  return [...grouped.entries()]
-    .map(([key, rows]) => {
-      const snapshot = calculatePhysicalSnapshot(rows, measurements, activityWeights, today, baseline);
-      const name = stageNames.get(key);
-      const label = name ? `${key} · ${name}` : services.find(service => service.code === key)?.description || (/^[\d.]+$/.test(key) ? `Etapa ${key} (nome não cadastrado)` : key.replace(/\s*•\s*/g, " · "));
-      return { key, label, planned: snapshot.planned, actual: snapshot.actual };
-    })
-    .sort((a, b) => b.planned - a.planned || b.actual - a.actual)
-    .slice(0, 7);
 }
 
 export default async function ModelDashboardPage({ searchParams }: { searchParams: Promise<{ error?: string; success?: string }> }) {
@@ -331,10 +318,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     return { data: (data ?? []) as PurchaseOrderRow[], error };
   }) : emptyResult<PurchaseOrderRow>();
 
-  let budgetsPromise = can("budgets.view")
-    ? supabase.from("engineering_budgets").select("id,code,name,version,status,updated_at").eq("company_id", activeCompany.id).order("updated_at", { ascending: false }).limit(100)
-    : null;
-  if (budgetsPromise && projectId) budgetsPromise = budgetsPromise.eq("project_id", projectId);
   const baselinesPromise = can("schedule.view") && projectId
     ? supabase.from("engineering_schedule_baselines").select("id,budget_id,code,name,version,status,updated_at,work_on_saturday")
       .eq("company_id", activeCompany.id).eq("project_id", projectId).neq("status", "archived").order("updated_at", { ascending: false }).limit(100)
@@ -360,7 +343,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     payablesResult,
     receivablesResult,
     ordersResult,
-    budgetsResult,
     baselinesResult,
     servicesResult,
     qualityResult,
@@ -375,7 +357,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     payablesPromise ? loadCompleteFinanceRows(payablesPromise) : emptyResult<PayableRow>(),
     receivablesPromise ? loadCompleteFinanceRows(receivablesPromise) : emptyResult<ReceivableRow>(),
     ordersPromise,
-    budgetsPromise ?? emptyResult<Budget>(),
     baselinesPromise ?? emptyResult<Baseline>(),
     servicesPromise ?? emptyResult<EngineeringService>(),
     qualityPromise,
@@ -389,7 +370,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const payables = (payablesResult.data ?? []) as PayableRow[];
   const receivables = (receivablesResult.data ?? []) as ReceivableRow[];
   const orders = ordersResult.data;
-  const budgets = (budgetsResult.data ?? []) as Budget[];
   const baselines = (baselinesResult.data ?? []) as Baseline[];
   const services = (servicesResult.data ?? []) as EngineeringService[];
   const qualityInspections = qualityResult.data;
@@ -399,24 +379,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const assistanceSummary = (assistanceSummaryResult.data ?? {}) as Partial<AssistanceSummary>;
 
   const selectedBaseline = baselines.find((item) => item.status === "approved") ?? baselines[0] ?? null;
-  const selectedBudget = selectedBaseline
-    ? budgets.find((item) => item.id === selectedBaseline.budget_id) ?? null
-    : budgets.find((item) => item.status === "approved") ?? budgets[0] ?? null;
-
-  const budgetStagesPromise = selectedBudget && projectId && can("schedule.view")
-    ? fetchAllRows<BudgetStage>(async (from, to) => {
-      const { data, error } = await supabase.from("engineering_budget_groups")
-        .select("code,name").eq("company_id", activeCompany.id).eq("project_id", projectId)
-        .eq("budget_id", selectedBudget.id).order("sort_order").range(from, to);
-      return { data: (data ?? []) as BudgetStage[], error };
-    })
-    : emptyResult<BudgetStage>();
-
   const [activitiesResult, measurementsResult, weightsResult] = selectedBaseline && projectId
     ? await Promise.all([
       fetchAllRows<ScheduleActivity>(async (from, to) => {
         const { data, error } = await supabase.from("engineering_schedule_activities")
-          .select("id,baseline_id,service_id,quantity_snapshot,duration_days,planned_start,planned_finish,planned_cost,record_status")
+          .select("id,code,name,sort_order,baseline_id,service_id,quantity_snapshot,duration_days,planned_start,planned_finish,planned_cost,record_status")
           .eq("company_id", activeCompany.id).eq("project_id", projectId).eq("baseline_id", selectedBaseline.id).eq("record_status", "active").order("id").range(from, to);
         return { data: (data ?? []) as ScheduleActivity[], error };
       }),
@@ -440,13 +407,12 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
       await emptyResult<ScheduleWeight>(),
     ];
 
-  const budgetStagesResult = await budgetStagesPromise;
   const activities = activitiesResult.data;
   const measurements = measurementsResult.data;
   const activityWeights = calculateDashboardActivityWeights(activities, weightsResult.data);
   const physical = calculatePhysicalSnapshot(activities, measurements, activityWeights, today, selectedBaseline);
   const physicalMonths = selectedBaseline ? buildDashboardPhysicalMonths({ activities, measurements, serviceWeights: weightsResult.data, today, workOnSaturday: selectedBaseline.work_on_saturday }) : [];
-  const stageRows = buildStageRows(activities, measurements, activityWeights, services, budgetStagesResult.data, today, selectedBaseline);
+  const stageRows = buildStageRows(activities, measurements, activityWeights, services, today, selectedBaseline);
   const cashMonths = historyUnavailable ? null : buildCashFlowMonths(payables, receivables, paymentHistory, today);
   const activeQuality = qualityInspections.filter((item) => item.status !== "cancelled");
   const pendingQuality = activeQuality.filter((item) => ["pending", "in_progress"].includes(item.status));
@@ -678,7 +644,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
         <ModelCard title="Pontos críticos" subtitle={`${risks.length || 1} indicador(es) automático(s)`} span={4}><CriticalPoints risks={risks} /></ModelCard>
       </div>}
 
-      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetContext.unavailable || qualityResult.error || budgetStagesResult.error)
+      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetContext.unavailable || qualityResult.error)
         ? <div className="dashboard-data-note">Alguns indicadores não puderam ser carregados. Os demais dados continuam disponíveis normalmente.</div>
         : null}
       <span className="dashboard-context-note">Contexto atual: {activeProject ? `${activeProject.code ? `${activeProject.code} · ` : ""}${activeProject.name}` : activeCompany.name}</span>
