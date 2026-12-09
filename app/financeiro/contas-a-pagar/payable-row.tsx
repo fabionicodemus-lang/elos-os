@@ -5,6 +5,8 @@ import Link from "next/link";
 import type { PayableDetail } from "@/lib/finance/payable-detail";
 import { getPayableDetail } from "./detail-actions";
 
+const paymentMediumLabels: Record<string, string> = { bank: "Conta bancária", cash: "Dinheiro", barter: "Permuta", unknown: "Não informado" };
+
 const money = (value: number | string) =>
   Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (value: string | null) =>
@@ -159,7 +161,7 @@ function DetailContent({ detail }: { detail: PayableDetail }) {
                           : "Pagamento"}
                     </td>
                     <td>{money(event.amount)}</td>
-                    <td>{event.medium || "Não informado"}</td>
+                    <td>{event.medium ? paymentMediumLabels[event.medium] || event.medium : "Não informado"}</td>
                     <td>{event.account_name || "Não informada"}</td>
                   </tr>
                 ))}
