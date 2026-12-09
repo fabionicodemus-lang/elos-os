@@ -287,7 +287,7 @@ export default async function CostVsBudgetPage({
   const totalStatus = classifySummary(context.totals.budget, context.totals.forecast);
   const allErrors = [...context.errors, ...hierarchyErrors];
   const reportToday = todayInBrazil();
-  const printSpec = projectId && context.budget ? buildCostVsBudgetSpec({
+  const printSpec = projectId && context.budget && !allErrors.length ? buildCostVsBudgetSpec({
     scopeLabel: projectLabel, today: reportToday, budgetLabel: `${context.budget.code} · ${context.budget.version} · ${context.budget.name}`,
     totals: context.totals, totalStatus, groups: visibleGroups, ungrouped: ungroupedRows,
     filtersLabel: [status ? `situação: ${statusLabels[status as CostVsBudgetStatus].toLowerCase()}` : "", query ? `busca: "${params.q?.trim()}"` : ""].filter(Boolean).join(" · "),
@@ -319,7 +319,7 @@ export default async function CostVsBudgetPage({
       {printSpec && printBranding ? <ReportDocument spec={printSpec} branding={printBranding} /> : null}
       {allErrors.length ? (
         <div className="auth-message error workspace-message">
-          Parte da base de custos não pôde ser carregada: {allErrors.join(" · ")}
+          A base de custos não pôde ser carregada por completo. Os totais foram ocultados para evitar valores parciais: {allErrors.join(" · ")}
         </div>
       ) : null}
 
@@ -337,7 +337,7 @@ export default async function CostVsBudgetPage({
         </div>
       ) : null}
 
-      {projectId && context.budget ? (
+      {projectId && context.budget && !allErrors.length ? (
         <>
           <section className="registry-toolbar cashflow-toolbar">
             <form
@@ -392,7 +392,7 @@ export default async function CostVsBudgetPage({
                     <tr>
                       <th style={stickyHeaderStyle}>Grupo / Centro de custo · Serviço</th>
                       <th style={stickyHeaderStyle}>Orçamento</th>
-                      <th style={stickyHeaderStyle} title="Títulos já pagos">Total pago</th>
+                      <th style={stickyHeaderStyle} title="Valores pagos, inclusive baixas parciais">Total pago</th>
                       <th style={stickyHeaderStyle} title="Títulos em aberto, saldo de pedidos, medições e consumos ainda não pagos">Total comprometido</th>
                       <th style={stickyHeaderStyle} title="Material no almoxarifado para este serviço, ainda não aplicado. Só informativo: já está no pago ou no comprometido.">Estoque</th>
                       <th style={stickyHeaderStyle} title="Orçamento − Total pago − Total comprometido">Saldo</th>
@@ -487,12 +487,13 @@ export default async function CostVsBudgetPage({
             <article className="actual">
               <span>Total pago</span>
               <strong>{money(context.totals.paid)}</strong>
-              <small>títulos já pagos</small>
+              <small>valores pagos, inclusive baixas parciais</small>
             </article>
             <article className="committed">
               <span>Total comprometido</span>
               <strong>{money(context.totals.unpaid)}</strong>
               <small>títulos em aberto, pedidos, medições e consumos ainda não pagos</small>
+              <small>Contas em aberto: {money(context.totals.payableOpen)} · Demais compromissos: {money(Math.max(0, context.totals.unpaid - context.totals.payableOpen))}</small>
             </article>
             <article>
               <span>Estoque</span>
@@ -519,7 +520,7 @@ export default async function CostVsBudgetPage({
               <article className="danger">
                 <span>Títulos sem apropriação</span>
                 <strong>{money(context.totals.payableUnallocated)}</strong>
-                <small>contas do Koper pendentes para tratamento manual</small>
+                <small>contas pendentes de apropriação para tratamento manual</small>
               </article>
             ) : null}
           </section>

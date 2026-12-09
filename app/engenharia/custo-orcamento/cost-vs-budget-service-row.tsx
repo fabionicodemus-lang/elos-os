@@ -110,7 +110,7 @@ export function CostVsBudgetExpansionProvider({ children }: { children: ReactNod
 function TitleStatus({ status }: { status: CostVsBudgetTitle["status"] }) {
   return (
     <span className={`status-badge ${status}`}>
-      {status === "paid" ? "Pago" : "Em aberto"}
+      {status === "paid" ? "Pago" : status === "cancelled" ? "Cancelado · com pagamento" : "Em aberto"}
     </span>
   );
 }
