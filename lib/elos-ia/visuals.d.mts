@@ -90,13 +90,23 @@ export type ElosIaMonthlyFlowVisual = ElosIaVisualBase & {
   points: Array<{ key: string; label: string; value: number }>;
 };
 
+/** Barras horizontais com indicadores: contas, vendas, contratos e diário. */
+export type ElosIaBreakdownVisual = ElosIaVisualBase & {
+  type: "breakdown";
+  topic: "payables" | "receivables" | "sales" | "contracts" | "daily-log";
+  format: "money" | "number";
+  barsLabel: string;
+  bars: Array<{ label: string; value: number; tone: "ink" | "teal" | "gold" | "alert" | "gray"; detail?: string }>;
+};
+
 export type ElosIaVisual =
   | ElosIaCostVisual
   | ElosIaScheduleVisual
   | ElosIaCashflowVisual
   | ElosIaResultVisual
   | ElosIaProposalVisual
-  | ElosIaMonthlyFlowVisual;
+  | ElosIaMonthlyFlowVisual
+  | ElosIaBreakdownVisual;
 
 /** Only the server creates observations, after the normal permission checks. */
 export type ElosIaToolObservation = {
