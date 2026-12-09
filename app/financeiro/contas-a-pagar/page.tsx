@@ -106,7 +106,7 @@ export default async function PayablesPage({
   const queryText = (params.q ?? "").trim();
   const status = ["open", "paid", "cancelled"].includes(params.status ?? "") ? params.status! : "";
   const supplierId = params.supplier ?? "";
-  const dateRange = resolveDateRange(params.period, params.from, params.to);
+  const dateRange = resolveDateRange(params.period || (params.from || params.to ? "custom" : "current_month"), params.from, params.to);
   const dateFrom = dateRange.from;
   const dateTo = dateRange.to;
 
@@ -127,7 +127,7 @@ export default async function PayablesPage({
     .from("payables")
     .select("id, document, due_date, amount, adjusted_amount, status, installment_label, notes, paid_at, paid_amount, paid_account_name, source_system, source_category, beneficiary_name, beneficiary_tax_id, suppliers(id, legal_name, trade_name, tax_id)", count ? { count: "exact" } : undefined)
     .eq("company_id", companyId)
-    .order("due_date", { ascending: false })
+    .order("due_date", { ascending: true })
     .order("id");
 
   if (projectId) listQuery = listQuery.eq("project_id", projectId);
@@ -250,7 +250,7 @@ export default async function PayablesPage({
                 <option value="">Todos os fornecedores</option>
                 {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.trade_name || supplier.legal_name}</option>)}
               </select>
-              <DateRangeFilter defaultPreset={dateRange.preset} defaultFrom={dateFrom} defaultTo={dateTo} />
+              <DateRangeFilter key={`${dateRange.preset}:${dateFrom}:${dateTo}`} defaultPreset={dateRange.preset} defaultFrom={dateFrom} defaultTo={dateTo} />
               <button type="submit">Filtrar</button>
               <Link prefetch={false} href="/financeiro/contas-a-pagar">Limpar</Link>
             </form>
