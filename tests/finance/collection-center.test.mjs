@@ -41,7 +41,7 @@ test("Collection center — PostgreSQL integration", async t => {
    const statement=bankBase.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0];
    assert.ok(statement); await db.exec(statement);
   }
-  await db.exec(bank); await db.exec(migration); await db.exec(sql("20261209160000_collection_period_batch.sql")); await db.exec(sql("20261209163000_collection_inline_preferences.sql"));
+  await db.exec(bank); await db.exec(migration); await db.exec(sql("20261209160000_collection_period_batch.sql")); await db.exec(sql("20261209163000_collection_inline_preferences.sql")); await db.exec(sql("20261209180000_collection_late_fee_policy.sql"));
   await db.exec(`insert into auth.users values('${user}');insert into companies values('${co}'),('${other}');
    select set_config('test.uid','${user}',false),set_config('test.company','${co}',false);
    insert into legal_entities values('${spe}','${co}','SPE Teste','11222333000181','active'),('${wrongSpe}','${co}','Outra SPE','11222333000262','active');
@@ -112,6 +112,22 @@ test("Collection center — PostgreSQL integration", async t => {
    assert.equal(Number(await val("select count(*) v from finance_collection_detail_events where receivable_id=$1 and kind='amount'",[old])),1);
    assert.equal(Number(await val("select amount v from finance_collections where id=$1",[await prep(old)])),107);
    await assert.rejects(adjust(old,0,0),/Cancele a cobrança/);
+  });
+  await t.test("late fee standard: project default, contract exception, audit, permissions and removal",async()=>{
+   await as("authenticated");
+   const save=(saleId,pct,company=co,reason="Cláusula 7ª do contrato")=>q("select collection_save_late_fee_policy($1,$2,$3,$4,$5)",[company,project,saleId,pct,reason]);
+   const pct=saleId=>val("select fine_percent v from finance_late_fee_policies where project_id=$1 and sale_id is not distinct from $2",[project,saleId]);
+   await assert.rejects(save(null,2,other),/Sem permissão/);
+   await assert.rejects(save(null,25),/entre 0 e 20/);
+   await assert.rejects(save(null,2,co,"x"),/origem da regra/);
+   await assert.rejects(save(id(999),2),/Contrato não pertence/);
+   await save(null,2); await save(null,2.5); await save(sale,1);
+   assert.equal(Number(await pct(null)),2.5); assert.equal(Number(await pct(sale)),1);
+   assert.equal(Number(await val("select count(*) v from finance_late_fee_policies where project_id=$1",[project])),2);
+   await save(sale,null); assert.equal(await pct(sale),undefined);
+   const events=(await q("select before_percent,after_percent from finance_late_fee_policy_events where project_id=$1 order by created_at,id",[project])).rows;
+   assert.equal(events.length,4);
+   await assert.rejects(q("insert into finance_late_fee_policies(company_id,project_id,fine_percent) values($1,$2,3)",[co,project]),/permission denied/);
   });
   await t.test("registration and outbound messages require trusted adapter and verified configuration",async()=>{
    await assert.rejects(command(charge,"request"),/homologada/);
