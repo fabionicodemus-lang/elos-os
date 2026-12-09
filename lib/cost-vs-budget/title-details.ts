@@ -1,3 +1,4 @@
+import { allocateTitleValues } from "./allocated-title-values.mjs";
 import { loadNativeMeasurementTitles } from "./native-measurement-titles";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 
@@ -15,7 +16,8 @@ type Payable = {
   document: string | null;
   due_date: string;
   amount: number;
-  status: "open" | "paid";
+  adjusted_amount: number | null;
+  status: "open" | "paid" | "cancelled";
   installment_label: string | null;
   notes: string | null;
   paid_at: string | null;
@@ -43,7 +45,7 @@ export type CostVsBudgetTitle = {
   document: string;
   supplierName: string;
   dueDate: string;
-  status: "open" | "paid";
+  status: "open" | "paid" | "cancelled";
   titleAmount: number;
   allocatedAmount: number;
   paidAllocatedAmount: number;
@@ -112,12 +114,10 @@ export async function loadCostVsBudgetTitles({
     fetchAllRows<Payable>(async (from, to) => {
       const { data, error } = await supabase
         .from("payables")
-        .select("id, document, due_date, amount, status, installment_label, notes, paid_at, paid_amount, source_id, beneficiary_name, suppliers(legal_name, trade_name)")
+        .select("id, document, due_date, amount, adjusted_amount, status, installment_label, notes, paid_at, paid_amount, source_id, beneficiary_name, suppliers(legal_name, trade_name)")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
-        .in("source_system", ["koper_flow", "koper_alma", "koper_bossa"])
-        .in("status", ["open", "paid"])
-        .range(from, to);
+        .order("id").range(from, to);
       return { data: (data ?? []) as unknown as Payable[], error };
     }),
     fetchAllRows<PayableCostAllocation>(async (from, to) => {
@@ -126,8 +126,7 @@ export async function loadCostVsBudgetTitles({
         .select("payable_id, service_id, budget_item_id, allocation_amount, evidence")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
-        .eq("source_system", "koper_native_resolution")
-        .range(from, to);
+        .order("id").range(from, to);
       return { data: (data ?? []) as PayableCostAllocation[], error };
     }),
     fetchAllRows<BudgetItem>(async (from, to) => {
@@ -138,7 +137,7 @@ export async function loadCostVsBudgetTitles({
         .eq("project_id", projectId)
         .eq("budget_id", budgetId)
         .eq("status", "active")
-        .range(from, to);
+        .order("id").range(from, to);
       return { data: (data ?? []) as BudgetItem[], error };
     }),
   ]);
@@ -151,19 +150,27 @@ export async function loadCostVsBudgetTitles({
 
   const payableById = new Map(
     payablesResult.data
-      .filter((payable) => !payable.source_id?.startsWith("koper_bill:missing-"))
       .map((payable) => [payable.id, payable]),
   );
   const budgetItemById = new Map(budgetItemsResult.data.map((item) => [item.id, item]));
   const grouped = new Map<string, Map<string, CostVsBudgetTitle>>();
 
+  const byPayable = new Map<string, PayableCostAllocation[]>();
+  for (const a of allocationsResult.data) byPayable.set(a.payable_id, [...(byPayable.get(a.payable_id) ?? []), a]);
+  const amounts = new Map<PayableCostAllocation, {principal:number;paid:number;open:number}>();
+  for (const [id, rows] of byPayable) {
+    const payable = payableById.get(id);
+    if (payable) allocateTitleValues(payable, rows).rows.forEach((value,index)=>amounts.set(rows[index],value));
+  }
   for (const allocation of allocationsResult.data) {
     const payable = payableById.get(allocation.payable_id);
     if (!payable) continue;
 
     const budgetItem = allocation.budget_item_id ? budgetItemById.get(allocation.budget_item_id) : null;
     const rowId = allocation.service_id ?? budgetItem?.service_id ?? UNALLOCATED_COST_ID;
-    const amount = Math.max(0, number(allocation.allocation_amount));
+    const values = amounts.get(allocation);
+    if (!values || (!values.paid && !values.open)) continue;
+    const amount = values.paid + values.open;
     const rowTitles = grouped.get(rowId) ?? new Map<string, CostVsBudgetTitle>();
     const current = rowTitles.get(payable.id) ?? {
       id: payable.id,
@@ -171,7 +178,7 @@ export async function loadCostVsBudgetTitles({
       supplierName: supplierName(payable),
       dueDate: payable.due_date,
       status: payable.status,
-      titleAmount: Math.max(0, number(payable.amount)),
+      titleAmount: Math.max(0, number(payable.adjusted_amount ?? payable.amount)),
       allocatedAmount: 0,
       paidAllocatedAmount: 0,
       openAllocatedAmount: 0,
@@ -183,8 +190,8 @@ export async function loadCostVsBudgetTitles({
     };
 
     current.allocatedAmount += amount;
-    if (payable.status === "paid") current.paidAllocatedAmount += amount;
-    else current.openAllocatedAmount += amount;
+    current.paidAllocatedAmount += values.paid;
+    current.openAllocatedAmount += values.open;
     current.purchaseOrderRefs = [...new Set([
       ...current.purchaseOrderRefs,
       ...purchaseOrderRefs(allocation.evidence),
@@ -197,6 +204,7 @@ export async function loadCostVsBudgetTitles({
   const native = await loadNativeMeasurementTitles(supabase, companyId, projectId);
   errors.push(...native.errors);
   for (const allocation of native.allocations) {
+    if (byPayable.has(allocation.title.id)) continue;
     const rowId = allocation.serviceId ?? UNALLOCATED_COST_ID;
     const row = grouped.get(rowId) ?? new Map<string, CostVsBudgetTitle>();
     const current = row.get(allocation.title.id);

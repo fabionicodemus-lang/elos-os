@@ -83,9 +83,9 @@ test('carregador real de custos inclui título Elos sem duplicar medição ao ge
   return moduleUrl(source);
  };
  const pagination=compile('lib/supabase-pagination.ts');
- const native=compile('lib/cost-vs-budget/native-measurement-titles.ts',{'@/lib/supabase-pagination':pagination,'./native-allocation.mjs':new URL('../../lib/cost-vs-budget/native-allocation.mjs',import.meta.url).href});
- const server=await import(compile('lib/cost-vs-budget/server.ts',{'@/lib/supabase-pagination':pagination,'./native-measurement-titles':native}));
- const detail=await import(compile('lib/cost-vs-budget/title-details.ts',{'@/lib/supabase-pagination':pagination,'./native-measurement-titles':native}));
+ const native=compile('lib/cost-vs-budget/native-measurement-titles.ts',{'../finance/title-balances.mjs':new URL('../../lib/finance/title-balances.mjs',import.meta.url).href,'@/lib/supabase-pagination':pagination,'./native-allocation.mjs':new URL('../../lib/cost-vs-budget/native-allocation.mjs',import.meta.url).href});
+ const server=await import(compile('lib/cost-vs-budget/server.ts',{'@/lib/supabase-pagination':pagination,'./native-measurement-titles':native,'./allocated-title-values.mjs':new URL('../../lib/cost-vs-budget/allocated-title-values.mjs',import.meta.url).href,'./document-coverage.mjs':new URL('../../lib/cost-vs-budget/document-coverage.mjs',import.meta.url).href,'../finance/title-balances.mjs':new URL('../../lib/finance/title-balances.mjs',import.meta.url).href}));
+ const detail=await import(compile('lib/cost-vs-budget/title-details.ts',{'@/lib/supabase-pagination':pagination,'./native-measurement-titles':native,'./allocated-title-values.mjs':new URL('../../lib/cost-vs-budget/allocated-title-values.mjs',import.meta.url).href,'./document-coverage.mjs':new URL('../../lib/cost-vs-budget/document-coverage.mjs',import.meta.url).href,'../finance/title-balances.mjs':new URL('../../lib/finance/title-balances.mjs',import.meta.url).href}));
  const data={
   projects:[{id:project,company_id:company,name:'Aurora'}],
   engineering_budgets:[{id:'b',company_id:company,project_id:project,status:'approved',is_base:true}],
