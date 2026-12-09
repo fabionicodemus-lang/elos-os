@@ -34,3 +34,37 @@ export async function command(f: FormData) {
 export async function allocate(f: FormData) {
   await execute(f, "collection_allocate", { p_id: value(f, "collection"), p_link: value(f, "link"), p_fee: nullable(f, "fee"), p_reversal: nullable(f, "reversal"), p_reason: value(f, "reason") });
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const safeFilter = (s: string) => s.slice(0, 80).replace(/[,%()_*]/g, " ").trim();
+
+export async function preparePeriod(f: FormData) {
+  const { supabase, companyId } = await requireCompanyPermission("receivables.manage");
+  const filters = new URLSearchParams();
+  for (const key of ["project", "account", "client", "unit", "status", "from", "to"]) {
+    filters.set(key, value(f, key));
+  }
+  const from = value(f, "from"), to = value(f, "to");
+  const project = value(f, "project"), account = value(f, "account");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to ||
+    (project !== "all" && !UUID.test(project)) || (account && !UUID.test(account))) {
+    filters.set("error", "Selecione um período e empreendimento válidos.");
+    redirect(`${PATH}?${filters}`);
+  }
+  const { data, error } = await supabase.rpc("collection_prepare_period", {
+    p_company: companyId, p_project: project === "all" ? null : project,
+    p_account: account || null, p_from: from, p_to: to,
+    p_client: safeFilter(value(f, "client")), p_unit: safeFilter(value(f, "unit")),
+    p_status: value(f, "status"),
+  });
+  revalidatePath(PATH);
+  revalidatePath("/financeiro/contas-a-receber");
+  revalidatePath("/financeiro/gestao-inadimplencias");
+  if (error) filters.set("error", error.message);
+  else {
+    const result = data as { prepared: number; skipped: number; failures: Record<string, number> };
+    const reasons = Object.entries(result.failures ?? {}).map(([reason, count]) => `${count}: ${reason}`).join(" · ");
+    filters.set(result.skipped ? "error" : "success", `${result.prepared} cobrança(s) preparada(s); ${result.skipped} pendência(s). Nenhum boleto registrado ou enviado.${reasons ? " " + reasons : ""}`);
+  }
+  redirect(`${PATH}?${filters}`);
+}
