@@ -12,6 +12,7 @@ import {
 } from "@/lib/financial-installments";
 import { normalizeMatchText, normalizeTaxId, parseNfeXml, type ParsedNfe } from "@/lib/nfe-xml";
 import { invoiceConversionValues, rememberedInvoiceConversion } from "@/lib/finance/invoice-unit-conversion.mjs";
+import { findRememberedInvoiceProduct } from "@/lib/finance/invoice-product-memory.mjs";
 import { importElectronicInvoice } from "./actions";
 
 export type InvoiceSupplierOption = { id: string; legal_name: string; trade_name: string | null; tax_id: string | null };
@@ -75,9 +76,9 @@ function bestInput(item: ParsedNfe["items"][number], inputs: InvoiceInputOption[
 }
 function blankMappings(parsed: ParsedNfe, inputs: InvoiceInputOption[], supplierId = "", remembered: RememberedMapping[] = []): Mapping[] {
   const activeInputIds = new Set(inputs.map((input) => input.id));
-  const rememberedMap = new Map(remembered.filter((row) => row.supplier_id === supplierId && activeInputIds.has(row.input_id)).map((row) => [row.product_key, row]));
+  const rememberedRows = remembered.filter((row) => row.supplier_id === supplierId && activeInputIds.has(row.input_id));
   return parsed.items.map((item) => {
-    const rememberedRow = rememberedMap.get(productKey(item));
+    const rememberedRow = findRememberedInvoiceProduct(rememberedRows, productKey(item), normalizeMatchText(item.description), normalizeMatchText);
     const rememberedInputId = rememberedRow?.input_id ?? "";
     const targetUnit = inputs.find((input) => input.id === rememberedInputId)?.unit ?? "";
     const factor = rememberedInvoiceConversion(rememberedRow, item.unit, targetUnit);

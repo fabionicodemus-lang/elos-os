@@ -1,0 +1,1 @@
+export function findRememberedInvoiceProduct<T extends { product_key: string; supplier_product_code: string | null }>(rows: T[], productKey: string, description: string, normalizeCode: (value: string | null | undefined) => string): T | null;

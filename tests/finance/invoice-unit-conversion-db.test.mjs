@@ -43,6 +43,9 @@ async function setup() {
   await db.exec(func(threeWay,"finance_register_three_way_divergence"));
   await db.exec(func(threeWay,"refresh_finance_electronic_invoice"));
   await db.exec(conversionSql);
+  const refinement = readdirSync(migrationDir).find((name) => name.endsWith("_invoice_quantity_precision_and_product_descriptions.sql"));
+  assert.ok(refinement);
+  await db.exec(source(refinement));
   await db.exec(`select set_config('test.uid','${actor}',false),set_config('test.company','${company}',false);
     insert into engineering_inputs values('${input}','${company}','active','kg','Steel');
     insert into suppliers values('${supplier}','${company}','active','Supplier','11111111000111');
@@ -145,5 +148,28 @@ test("save RPC persists explicit conversions and keeps legacy imports at factor 
     assert.equal(Number(b.input_conversion_factor),1);assert.equal(b.input_unit_snapshot,null);assert.equal(Number(b.input_quantity),1);
     await assert.rejects(save(0,'TO',.325,4500));
     assert.equal(Number((await db.query('select count(*) n from finance_electronic_invoices')).rows[0].n),2);
+  } finally {await db.close();}
+});
+
+
+test("fractional bar conversions retain whole quantities at six decimals",async()=>{
+  const {db,invoice}=await setup();
+  try {
+    const a=await invoice(60,10,'MT',.1666666667);
+    const row=(await db.query('select quantity,input_quantity from finance_electronic_invoice_items where id=$1',[a.item.id])).rows[0];
+    assert.equal(Number(row.quantity),60);assert.equal(Number(row.input_quantity),10);
+  } finally {await db.close();}
+});
+
+test("description-specific learning never restores an ambiguous code-only mapping",async()=>{
+  const {db,company,supplier,input}=await setup();
+  try {
+    await db.exec('set role authenticated');
+    const args=[company,supplier,'desc:wire 18','part',null,'Wire 18','wire 18',input];
+    await db.query('select remember_finance_supplier_product_mapping($1,$2,$3,$4,$5,$6,$7,$8)',args);
+    const other=[company,supplier,'code:part','part',null,'Wire 12','wire 12',input];
+    await db.query('select remember_finance_supplier_product_mapping($1,$2,$3,$4,$5,$6,$7,$8)',other);
+    const keys=(await db.query('select product_key from finance_supplier_product_mappings order by product_key')).rows.map(x=>x.product_key);
+    assert.deepEqual(keys,['desc:wire 12','desc:wire 18']);
   } finally {await db.close();}
 });
