@@ -5,6 +5,8 @@ import { AppShell } from "@/components/app-shell";
 import { DateRangeFilter } from "@/components/date-range-filter";
 import { cancelPayable, markPayablePaid } from "./actions";
 import { PayableCreateForm } from "./payable-create-form";
+import { PayableRow } from "./payable-row";
+import "./payable-details.css";
 import { resolveDateRange } from "@/lib/date-range";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
@@ -277,8 +279,7 @@ export default async function PayablesPage({
                     const origin = sourceLabel(payable);
                     const values = titleFinancialValues(payable);
                     return (
-                      <tr key={payable.id}>
-                        <td><strong>{beneficiaryName}</strong><small>{beneficiaryTaxId}</small></td>
+                      <PayableRow key={`${companyId}:${projectId}:${payable.id}:${payable.status}:${payable.paid_amount}:${payable.adjusted_amount}`} payableId={payable.id} companyId={companyId} projectId={projectId} label={`${payable.document || "Conta a pagar"} · ${beneficiaryName}`} party={<><strong>{beneficiaryName}</strong><small>{beneficiaryTaxId}</small></>}>
                         <td><span>{payable.document || "—"}</span><small>{[payable.installment_label, origin].filter(Boolean).join(" · ")}</small></td>
                         <td>{dateBR(payable.due_date)}</td>
                         <td><strong>{money(values.updated)}</strong><small>Original: {money(values.original)}</small><small>Saldo exigível: {money(values.remaining)}</small>{payable.status === "cancelled" ? <small>Saldo histórico: {money(values.historical_balance)}</small> : null}</td>
@@ -302,7 +303,7 @@ export default async function PayablesPage({
                             </div>
                           ) : <span>—</span>}
                         </td>
-                      </tr>
+                      </PayableRow>
                     );
                   })}
                   {payables.length === 0 ? <tr><td className="empty-table" colSpan={7}>Nenhuma conta encontrada.</td></tr> : null}

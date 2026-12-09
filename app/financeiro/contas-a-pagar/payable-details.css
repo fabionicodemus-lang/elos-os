@@ -1,0 +1,115 @@
+.payable-expandable-row {
+  cursor: pointer;
+}
+.payable-expandable-row:hover,
+.payable-expandable-row.is-expanded {
+  background: #edf6f4;
+}
+.payable-party {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.payable-expand-button {
+  flex: 0 0 28px;
+  min-height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--primary, #008780);
+  cursor: pointer;
+  font: inherit;
+}
+.payable-expand-button:focus-visible {
+  outline: 2px solid #008780;
+  outline-offset: 2px;
+}
+.payable-detail-row > td {
+  padding: 0 !important;
+  white-space: normal !important;
+}
+.payable-detail-panel {
+  padding: 22px;
+  background: #f7faf9;
+  border-left: 3px solid #008780;
+}
+.payable-detail-heading,
+.payable-origin-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.payable-detail-heading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.payable-detail-heading > div {
+  display: flex;
+  gap: 8px;
+}
+.payable-detail-panel section {
+  margin-top: 24px;
+}
+.payable-detail-panel h4 {
+  margin: 0 0 12px;
+  color: var(--ink, #173530);
+  font-size: 13px;
+}
+.payable-detail-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+.payable-detail-fields dt {
+  color: var(--muted, #687d77);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.payable-detail-fields dd {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.payable-detail-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.payable-detail-panel p {
+  font-size: 12px;
+}
+.payable-detail-hint {
+  color: var(--muted, #687d77);
+}
+.payable-origin-document {
+  padding: 14px;
+  margin-top: 10px;
+  border: 1px solid #dce7e3;
+  border-radius: 8px;
+  background: white;
+}
+.payable-origin-document summary {
+  cursor: pointer;
+  color: #008780;
+  font-size: 12px;
+  padding: 8px 0;
+}
+.payable-detail-panel .registry-table td {
+  white-space: normal;
+}
+@media (max-width: 700px) {
+  .payable-detail-panel {
+    padding: 14px;
+  }
+  .payable-detail-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media print {
+  .payable-detail-row {
+    display: none;
+  }
+}
