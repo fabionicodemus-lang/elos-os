@@ -44,6 +44,7 @@ async function dashboard(fail) {
     '@/lib/dashboard-physical-curve.mjs':physicalCurve,
     '@/lib/finance/payment-history':finance,
     './payment-history':loader,
+    './budget-data':{loadDashboardBudget:async()=>({data:null,unavailable:false})},
     'next/link':{default:'Link',__esModule:true},
     'next/headers':{cookies:async()=>({get:()=>null})},
     'next/navigation':{redirect:()=>{throw new Error('unexpected redirect');}},
