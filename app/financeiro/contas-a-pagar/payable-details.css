@@ -10,6 +10,13 @@
   align-items: center;
   gap: 8px;
 }
+.payable-party > div > strong,
+.payable-party > div > small {
+  display: block;
+}
+.payable-party > div > small {
+  margin-top: 4px;
+}
 .payable-expand-button {
   flex: 0 0 28px;
   min-height: 32px;
