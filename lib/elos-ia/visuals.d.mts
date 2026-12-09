@@ -39,6 +39,8 @@ export type ElosIaScheduleVisual = ElosIaVisualBase & {
   plannedFinish: string | null;
   projectedFinish: string | null;
   delayDays: number | null;
+  /** Present when a long schedule was reduced to a labelled window around today. */
+  window?: { from: string; to: string; firstMonth: string; lastMonth: string; totalMonths: number };
   points: Array<{
     key: string;
     label: string;
@@ -81,12 +83,20 @@ export type ElosIaProposalVisual = ElosIaVisualBase & {
   }>;
 };
 
+/** Realized receipts (in) or payments (out) per month, from the PDF report. */
+export type ElosIaMonthlyFlowVisual = ElosIaVisualBase & {
+  type: "monthly-flow";
+  direction: "in" | "out";
+  points: Array<{ key: string; label: string; value: number }>;
+};
+
 export type ElosIaVisual =
   | ElosIaCostVisual
   | ElosIaScheduleVisual
   | ElosIaCashflowVisual
   | ElosIaResultVisual
-  | ElosIaProposalVisual;
+  | ElosIaProposalVisual
+  | ElosIaMonthlyFlowVisual;
 
 /** Only the server creates observations, after the normal permission checks. */
 export type ElosIaToolObservation = {
