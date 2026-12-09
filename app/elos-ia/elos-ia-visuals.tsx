@@ -16,7 +16,7 @@ import { ElosIaMarkdown } from "./elos-ia-markdown";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 2 });
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
-const colors = { ink: "#103c42", teal: "#648b87", gold: "#9b7f58", gray: "#ced0cb", alert: "#bc6d56", grid: "#dedbd3" };
+const colors = { ink: "#103c42", teal: "#648b87", gold: "#9b7f58", gray: "#c8d2cf", alert: "#bc6d56", grid: "#dde5e3" };
 
 function compactNumber(value: number) {
   const size = Math.abs(value);
@@ -115,7 +115,7 @@ function CostComposition({ visual }: { visual: ElosIaCostVisual }) {
           const segmentWidth = total > 0 ? segment.value / total * plotWidth : 0;
           const x = offset;
           offset += segmentWidth;
-          return <rect key={segment.key} x={x} y={43} width={segmentWidth} height={30} fill={costColors[segment.key]} stroke="#f3ede4" strokeWidth={0.8}><title>{segment.label}: {money.format(segment.value)}</title></rect>;
+          return <rect key={segment.key} x={x} y={43} width={segmentWidth} height={30} fill={costColors[segment.key]} stroke="#f7f9f9" strokeWidth={0.8}><title>{segment.label}: {money.format(segment.value)}</title></rect>;
         })}
         <rect x={1} y={43} width={plotWidth} height={30} fill="none" stroke="#6d807b" strokeWidth={0.8} />
       </>;
@@ -239,9 +239,9 @@ function Cashflow({ visual }: { visual: ElosIaCashflowVisual }) {
           <rect x={x(i) + 1} y={Math.min(y(point.outflow), y(0))} width={bar} height={Math.abs(y(point.outflow) - y(0))} fill={colors.ink}><title>{point.label}, saídas: {money.format(point.outflow)}</title></rect>
           {labels.has(i) ? <text x={x(i)} y={bottom + 23} textAnchor="middle" className="elos-ia-plot-label">{point.label}</text> : null}
         </g>)}
-        <path d={linePath(amounts, (point) => point.cumulative, x, y)} fill="none" stroke="#f3ede4" strokeWidth={5} />
+        <path d={linePath(amounts, (point) => point.cumulative, x, y)} fill="none" stroke="#f7f9f9" strokeWidth={5} />
         <path d={linePath(amounts, (point) => point.cumulative, x, y)} fill="none" stroke={colors.gold} strokeWidth={2.3} />
-        {amounts.map((point, i) => <circle key={point.key} cx={x(i)} cy={y(point.cumulative)} r={point === minimum ? 4.3 : amounts.length > 24 ? 1.6 : 2.5} fill={point === minimum ? colors.alert : colors.gold} stroke="#f3ede4" strokeWidth={1.3}><title>{point.label}, saldo acumulado: {money.format(point.cumulative)}</title></circle>)}
+        {amounts.map((point, i) => <circle key={point.key} cx={x(i)} cy={y(point.cumulative)} r={point === minimum ? 4.3 : amounts.length > 24 ? 1.6 : 2.5} fill={point === minimum ? colors.alert : colors.gold} stroke="#f7f9f9" strokeWidth={1.3}><title>{point.label}, saldo acumulado: {money.format(point.cumulative)}</title></circle>)}
       </>;
     }}</Plot>
     {minimum ? <div className={`elos-ia-visual-insight ${minimum.cumulative < 0 ? "negative" : ""}`}><span>Menor saldo do período</span><strong>{money.format(minimum.cumulative)} <small>em {minimum.label}</small></strong></div> : null}
