@@ -11,6 +11,7 @@ import {
   type FinancialInstallmentDraft,
 } from "@/lib/financial-installments";
 import { normalizeMatchText, normalizeTaxId, parseNfeXml, type ParsedNfe } from "@/lib/nfe-xml";
+import { invoiceConversionValues, rememberedInvoiceConversion } from "@/lib/finance/invoice-unit-conversion.mjs";
 import { importElectronicInvoice } from "./actions";
 
 export type InvoiceSupplierOption = { id: string; legal_name: string; trade_name: string | null; tax_id: string | null };
@@ -30,8 +31,13 @@ type Mapping = {
   cost_center_service_id: string;
   notes: string;
   match_source: MappingSource;
+  conversion_confirmed: boolean;
+  input_conversion_factor: number;
 };
 type RememberedMapping = {
+  source_unit_snapshot?: string | null;
+  input_unit_snapshot?: string | null;
+  input_conversion_factor?: number;
   supplier_id: string;
   product_key: string;
   supplier_product_code: string | null;
@@ -69,11 +75,16 @@ function bestInput(item: ParsedNfe["items"][number], inputs: InvoiceInputOption[
 }
 function blankMappings(parsed: ParsedNfe, inputs: InvoiceInputOption[], supplierId = "", remembered: RememberedMapping[] = []): Mapping[] {
   const activeInputIds = new Set(inputs.map((input) => input.id));
-  const rememberedMap = new Map(remembered.filter((row) => row.supplier_id === supplierId && activeInputIds.has(row.input_id)).map((row) => [row.product_key, row.input_id]));
+  const rememberedMap = new Map(remembered.filter((row) => row.supplier_id === supplierId && activeInputIds.has(row.input_id)).map((row) => [row.product_key, row]));
   return parsed.items.map((item) => {
-    const rememberedInputId = rememberedMap.get(productKey(item)) ?? "";
+    const rememberedRow = rememberedMap.get(productKey(item));
+    const rememberedInputId = rememberedRow?.input_id ?? "";
+    const targetUnit = inputs.find((input) => input.id === rememberedInputId)?.unit ?? "";
+    const factor = rememberedInvoiceConversion(rememberedRow, item.unit, targetUnit);
     const suggested = rememberedInputId ? null : bestInput(item, inputs);
     return {
+      conversion_confirmed: factor !== null,
+      input_conversion_factor: factor ?? 1,
       line_number: item.lineNumber,
       input_id: rememberedInputId || suggested?.id || "",
       order_item_id: "",
@@ -229,7 +240,7 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
   }
 
   function updateMapping(index: number, patch: Partial<Mapping>) {
-    setMappings((current) => current.map((mapping, mappingIndex) => mappingIndex === index ? { ...mapping, ...patch } : mapping));
+    setMappings((current) => current.map((mapping, mappingIndex) => mappingIndex === index ? { ...mapping, ...(patch.input_id !== undefined && patch.input_id !== mapping.input_id ? { conversion_confirmed: false, input_conversion_factor: 1 } : {}), ...patch } : mapping));
   }
 
   function chooseOrder(nextOrderId: string, sourceParsed = parsed, sourceMappings = mappings) {
@@ -242,7 +253,7 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
       const candidate = available.find((item) => current.input_id && item.input_id === current.input_id)
         ?? available.find((item) => normalizeMatchText(item.input_name) === description)
         ?? available.find((item) => { const itemText = normalizeMatchText(item.input_name); return description.length > 10 && (itemText.includes(description) || description.includes(itemText)); });
-      return candidate ? { ...current, input_id: candidate.input_id, order_item_id: candidate.id, receipt_item_id: "", cost_center_service_id: candidate.cost_center_service_id ?? "", match_source: "order" } : { ...current, order_item_id: "", receipt_item_id: "" };
+      return candidate ? { ...current, ...(candidate.input_id !== current.input_id ? { conversion_confirmed: false, input_conversion_factor: 1 } : {}), input_id: candidate.input_id, order_item_id: candidate.id, receipt_item_id: "", cost_center_service_id: candidate.cost_center_service_id ?? "", match_source: "order" } : { ...current, order_item_id: "", receipt_item_id: "" };
     }));
   }
 
@@ -257,7 +268,7 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
       const candidate = available.find((item) => mapping?.order_item_id && item.order_item_id === mapping.order_item_id)
         ?? available.find((item) => mapping?.input_id && item.input_id === mapping.input_id)
         ?? available.find((item) => normalizeMatchText(item.input_name) === normalizeMatchText(xmlItem.description));
-      return candidate ? { ...mapping, input_id: candidate.input_id, order_item_id: candidate.order_item_id, receipt_item_id: candidate.id, cost_center_service_id: candidate.cost_center_service_id ?? "", match_source: "receipt" } : mapping;
+      return candidate ? { ...mapping, ...(candidate.input_id !== mapping.input_id ? { conversion_confirmed: false, input_conversion_factor: 1 } : {}), input_id: candidate.input_id, order_item_id: candidate.order_item_id, receipt_item_id: candidate.id, cost_center_service_id: candidate.cost_center_service_id ?? "", match_source: "receipt" } : mapping;
     }));
   }
 
@@ -293,6 +304,11 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
               <div className="xml-items-list">
                 {parsed.items.map((item, index) => {
                   const mapping = mappings[index];
+                  const input = inputs.find((row) => row.id === mapping?.input_id);
+                  let converted: { quantity: number; unitPrice: number } | null = null;
+                  if (mapping?.conversion_confirmed) {
+                    try { converted = invoiceConversionValues(item.quantity, item.unitPrice, mapping.input_conversion_factor); } catch { /* Server validates before upload. */ }
+                  }
                   return <article key={item.lineNumber} className={`xml-item-row ${mapping?.input_id ? "mapped" : "pending"}`}>
                     <div className="xml-item-product"><div><span>Item {item.lineNumber} · {item.supplierCode || "sem código"}</span>{mapping?.match_source === "remembered" ? <em>✓ associação lembrada</em> : mapping?.match_source === "suggested" ? <em className="suggested">sugestão automática</em> : null}</div><strong>{item.description}</strong><small>{item.quantity} {item.unit} × {money(item.unitPrice)} · NCM {item.ncm || "—"} · CFOP {item.cfop || "—"}</small></div>
                     <div className="xml-item-controls">
@@ -300,6 +316,12 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
                       <label>Item do pedido<select value={mapping?.order_item_id ?? ""} disabled={!orderId} onChange={(event) => { const selected = selectedOrderItems.find((row) => row.id === event.target.value); updateMapping(index, { order_item_id: event.target.value, input_id: selected?.input_id ?? mapping?.input_id ?? "", cost_center_service_id: selected?.cost_center_service_id ?? "", match_source: selected ? "order" : mapping?.match_source ?? "" }); }}><option value="">Sem vínculo</option>{selectedOrderItems.map((orderItem) => <option key={orderItem.id} value={orderItem.id}>{orderItem.input_code} · {orderItem.input_name} · {orderItem.ordered_quantity} {orderItem.unit_snapshot}</option>)}</select></label>
                       <label>Item recebido<select value={mapping?.receipt_item_id ?? ""} disabled={!receiptId} onChange={(event) => { const selected = selectedReceiptItems.find((row) => row.id === event.target.value); updateMapping(index, { receipt_item_id: event.target.value, order_item_id: selected?.order_item_id ?? mapping?.order_item_id ?? "", input_id: selected?.input_id ?? mapping?.input_id ?? "", cost_center_service_id: selected?.cost_center_service_id ?? "", match_source: selected ? "receipt" : mapping?.match_source ?? "" }); }}><option value="">Sem vínculo</option>{selectedReceiptItems.map((receiptItem) => <option key={receiptItem.id} value={receiptItem.id}>{receiptItem.input_code} · {receiptItem.input_name} · {receiptItem.accepted_quantity} {receiptItem.unit_snapshot}</option>)}</select></label>
                     </div>
+                    {input ? <div className="xml-conversion-controls">
+                      <label className="xml-check"><input type="checkbox" checked={mapping?.conversion_confirmed ?? false} onChange={(event) => updateMapping(index, { conversion_confirmed: event.target.checked })} /> Informar conversão de {item.unit} para {input.unit}</label>
+                      {mapping?.conversion_confirmed ? <label>Quantidade de {input.unit} em 1 {item.unit}<input type="number" min="0.0000000001" max="999999999" step="any" required value={Number.isFinite(mapping.input_conversion_factor) ? mapping.input_conversion_factor : ""} onChange={(event) => updateMapping(index, { input_conversion_factor: event.target.valueAsNumber })} />
+                        <small>{converted ? `No insumo: ${converted.quantity.toLocaleString("pt-BR", { maximumFractionDigits: 6 })} ${input.unit} × ${money(converted.unitPrice)}. Quantidade e preço do XML preservados.` : "Informe um fator positivo e válido."}</small>
+                      </label> : null}
+                    </div> : null}
                   </article>;
                 })}
               </div>

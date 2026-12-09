@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { financialInstallmentSummary, type FinancialInstallmentDraft } from "@/lib/financial-installments";
 import { normalizeMatchText, normalizeTaxId, parseNfeXml, type ParsedNfe } from "@/lib/nfe-xml";
+import { invoiceConversionValues } from "@/lib/finance/invoice-unit-conversion.mjs";
 import { requireCompanyPermission } from "@/lib/workspace";
 
 const PATH = "/financeiro/notas-eletronicas";
@@ -108,6 +109,19 @@ export async function importElectronicInvoice(formData: FormData) {
 
   const clientMappings = parseArray(formData, "items_json") as Array<Record<string, unknown>>;
   const mappingByLine = new Map(clientMappings.map((mapping) => [Number(mapping.line_number), mapping]));
+  const selectedInputIds = [...new Set(clientMappings.map((mapping) => String(mapping.input_id ?? "")).filter(Boolean))];
+  const inputUnits = new Map<string, string>();
+  if (selectedInputIds.length) {
+    const result = await supabase.from("engineering_inputs").select("id,unit").eq("company_id", companyId).eq("status", "active").in("id", selectedInputIds);
+    if (result.error) redirect(pageUrl(result.error.message, "error"));
+    for (const row of result.data ?? []) inputUnits.set(row.id, row.unit);
+  }
+  for (const mapping of clientMappings) {
+    if (mapping.conversion_confirmed !== true) continue;
+    if (!inputUnits.has(String(mapping.input_id ?? ""))) redirect(pageUrl("Selecione um insumo ativo para a conversão.", "error"));
+    try { invoiceConversionValues(1, 1, mapping.input_conversion_factor); }
+    catch { redirect(pageUrl("Informe um fator de conversão positivo e válido.", "error")); }
+  }
   const items = parsed.items.map((item) => {
     const mapping = mappingByLine.get(item.lineNumber) ?? {};
     return {
@@ -130,6 +144,8 @@ export async function importElectronicInvoice(formData: FormData) {
       pis_amount: item.pisAmount,
       cofins_amount: item.cofinsAmount,
       input_id: String(mapping.input_id ?? "") || null,
+      input_unit_snapshot: mapping.conversion_confirmed === true ? inputUnits.get(String(mapping.input_id)) : null,
+      input_conversion_factor: mapping.conversion_confirmed === true ? Number(mapping.input_conversion_factor) : 1,
       order_item_id: String(mapping.order_item_id ?? "") || null,
       receipt_item_id: String(mapping.receipt_item_id ?? "") || null,
       cost_center_service_id: String(mapping.cost_center_service_id ?? "") || null,
@@ -203,7 +219,8 @@ export async function importElectronicInvoice(formData: FormData) {
     const mapping = mappingByLine.get(item.lineNumber);
     const inputId = String(mapping?.input_id ?? "").trim();
     if (!inputId) continue;
-    const remembered = await supabase.rpc("remember_finance_supplier_product_mapping", {
+    const conversion = items.find((row) => row.line_number === item.lineNumber);
+    const remembered = await supabase.rpc(conversion?.input_unit_snapshot ? "remember_finance_supplier_product_conversion" : "remember_finance_supplier_product_mapping", {
       p_company_id: companyId,
       p_supplier_id: supplierId,
       p_product_key: supplierProductKey(item),
@@ -212,13 +229,14 @@ export async function importElectronicInvoice(formData: FormData) {
       p_description: item.description,
       p_description_normalized: normalizeMatchText(item.description),
       p_input_id: inputId,
+      ...(conversion?.input_unit_snapshot ? { p_source_unit: item.unit, p_input_unit: conversion.input_unit_snapshot, p_factor: conversion.input_conversion_factor } : {}),
     });
     if (remembered.error) mappingWarnings += 1;
   }
 
   revalidatePath(PATH);
   const message = mappingWarnings
-    ? `XML importado. ${mappingWarnings} associação(ões) não puderam ser memorizadas; revise a migration 0046.`
+    ? `XML importado. ${mappingWarnings} associação(ões) não puderam ser memorizadas para as próximas notas.`
     : sefazDocumentId
       ? "NF-e importada diretamente da SEFAZ. Revise os itens, o pedido e as parcelas antes de aprovar."
       : "XML importado. As associações fornecedor × produto × insumo foram memorizadas para as próximas notas.";
