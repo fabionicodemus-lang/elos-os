@@ -1,6 +1,7 @@
 import { titleFinancialValues, titleFinancialTimeline, type FinancialPaymentEvent } from "@/lib/finance/title-balances.mjs";
 import { loadCompleteFinanceRows } from "@/lib/finance/payment-history";
 import { loadDashboardPaymentHistory } from "./payment-history";
+import { loadDashboardBudget } from "./budget-data";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -49,7 +50,6 @@ type Project = {
 type UnitRow = { id: string; project_id: string; code: string; status: string; list_price: number | null };
 type ProposalSummary = { pipeline_count: number; pipeline_amount: number; expiring_count: number };
 type SalesSummary = { active_count: number; total_amount: number; average_ticket: number };
-type PayablesSummary = { open_count: number; open_amount: number; paid_amount: number };
 type ReceivablesSummary = { open_count: number; open_amount: number; paid_amount: number; overdue_count: number };
 type AssistanceSummary = { overdue_count: number; urgent_count: number; open_count: number };
 type PayableRow = {
@@ -81,7 +81,6 @@ type PurchaseOrderRow = {
   expected_delivery_date: string | null;
 };
 type Budget = { id: string; code: string; name: string; version: string; status: string; updated_at: string };
-type BudgetItem = { id: string; budget_id: string; total_direct_cost: number; status: string };
 type Baseline = { work_on_saturday: boolean; id: string; budget_id: string; code: string; name: string; version: string; status: string; updated_at: string };
 type ScheduleActivity = {
   id: string;
@@ -305,9 +304,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const salesSummaryPromise = can("sales.view")
     ? supabase.rpc("sales_summary", { p_company_id: activeCompany.id, p_project_id: projectId })
     : Promise.resolve({ data: null, error: null });
-  const payablesSummaryPromise = can("payables.view")
-    ? supabase.rpc("payables_summary", { p_company_id: activeCompany.id, p_project_id: projectId })
-    : Promise.resolve({ data: null, error: null });
   const receivablesSummaryPromise = can("receivables.view")
     ? supabase.rpc("receivables_summary", { p_company_id: activeCompany.id, p_project_id: projectId, p_sale_id: null })
     : Promise.resolve({ data: null, error: null });
@@ -359,7 +355,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     unitsResult,
     proposalSummaryResult,
     salesSummaryResult,
-    payablesSummaryResult,
     receivablesSummaryResult,
     assistanceSummaryResult,
     payablesResult,
@@ -370,11 +365,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     servicesResult,
     qualityResult,
     paymentHistoryResult,
+    budgetContext,
   ] = await Promise.all([
     unitsPromise ?? emptyResult<UnitRow>(),
     proposalSummaryPromise,
     salesSummaryPromise,
-    payablesSummaryPromise,
     receivablesSummaryPromise,
     assistanceSummaryPromise,
     payablesPromise ? loadCompleteFinanceRows(payablesPromise) : emptyResult<PayableRow>(),
@@ -385,6 +380,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     servicesPromise ?? emptyResult<EngineeringService>(),
     qualityPromise,
     can("payables.view") || can("receivables.view") ? loadDashboardPaymentHistory({supabase,companyId:activeCompany.id,projectId}) : Promise.resolve({ data: new Map<string, FinancialPaymentEvent[]>(), unavailable: false as const }),
+    loadDashboardBudget({ supabase, companyId: activeCompany.id, projectId, canViewBudget: can("budgets.view"), canViewFinance: can("payables.view") }),
   ]);
 
   const historyUnavailable = paymentHistoryResult.unavailable;
@@ -399,7 +395,6 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
   const qualityInspections = qualityResult.data;
   const proposalSummary = (proposalSummaryResult.data ?? {}) as Partial<ProposalSummary>;
   const salesSummary = (salesSummaryResult.data ?? {}) as Partial<SalesSummary>;
-  const payablesSummary = (payablesSummaryResult.data ?? {}) as Partial<PayablesSummary>;
   const _receivablesSummary = (receivablesSummaryResult.data ?? {}) as Partial<ReceivablesSummary>;
   const assistanceSummary = (assistanceSummaryResult.data ?? {}) as Partial<AssistanceSummary>;
 
@@ -417,7 +412,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     })
     : emptyResult<BudgetStage>();
 
-  const [activitiesResult, measurementsResult, weightsResult, budgetItemsResult] = selectedBaseline && projectId
+  const [activitiesResult, measurementsResult, weightsResult] = selectedBaseline && projectId
     ? await Promise.all([
       fetchAllRows<ScheduleActivity>(async (from, to) => {
         const { data, error } = await supabase.from("engineering_schedule_activities")
@@ -438,27 +433,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
           .eq("company_id", activeCompany.id).eq("project_id", projectId).eq("baseline_id", selectedBaseline.id).range(from, to);
         return { data: (data ?? []) as ScheduleWeight[], error };
       }),
-      selectedBudget
-        ? fetchAllRows<BudgetItem>(async (from, to) => {
-          const { data, error } = await supabase.from("engineering_budget_items")
-            .select("id,budget_id,total_direct_cost,status")
-            .eq("company_id", activeCompany.id).eq("budget_id", selectedBudget.id).eq("status", "active").range(from, to);
-          return { data: (data ?? []) as BudgetItem[], error };
-        })
-        : emptyResult<BudgetItem>(),
     ])
     : [
       await emptyResult<ScheduleActivity>(),
       await emptyResult<ScheduleMeasurement>(),
       await emptyResult<ScheduleWeight>(),
-      selectedBudget
-        ? await fetchAllRows<BudgetItem>(async (from, to) => {
-          const { data, error } = await supabase.from("engineering_budget_items")
-            .select("id,budget_id,total_direct_cost,status")
-            .eq("company_id", activeCompany.id).eq("budget_id", selectedBudget.id).eq("status", "active").range(from, to);
-          return { data: (data ?? []) as BudgetItem[], error };
-        })
-        : await emptyResult<BudgetItem>(),
     ];
 
   const budgetStagesResult = await budgetStagesPromise;
@@ -480,12 +459,10 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     : null;
   const blockedQuality = activeQuality.filter((item) => item.release_status === "blocked");
 
-  const budgetTotal = budgetItemsResult.data.reduce((sum, item) => sum + Number(item.total_direct_cost ?? 0), 0);
-  const paidAmount = Number(payablesSummary.paid_amount ?? 0);
-  const committedAmount = Number(payablesSummary.open_amount ?? 0);
-  const budgetRemaining = Math.max(0, budgetTotal - paidAmount - committedAmount);
-  const earnedValue = budgetTotal * physical.actual / 100;
-  const cpi = paidAmount > 0 && earnedValue > 0 ? earnedValue / paidAmount : null;
+  const budgetSummary = budgetContext.data;
+  const constructionCosts = budgetSummary?.rows.find(row => row.key === "construction");
+  const earnedValue = constructionCosts?.budget != null ? constructionCosts.budget * physical.actual / 100 : 0;
+  const cpi = constructionCosts?.paid != null && constructionCosts.paid > 0 && earnedValue > 0 ? earnedValue / constructionCosts.paid : null;
   const spi = physical.planned > 0 ? physical.actual / physical.planned : null;
   const physicalVariance = physical.actual - physical.planned;
   const deliverySlack = activeProject?.delivery_date && physical.forecastIso ? daysBetween(physical.forecastIso, activeProject.delivery_date) : null;
@@ -557,11 +534,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     description: "Pedidos emitidos ainda possuem saldo de material pendente de recebimento.",
     href: "/suprimentos/pedidos-compras",
   });
-  if (budgetTotal > 0 && paidAmount + committedAmount > budgetTotal) risks.push({
+  if (budgetSummary?.remaining != null && budgetSummary.remaining < 0) risks.push({
     id: "budget-overrun",
     severity: "high",
     title: "Compromissos acima do orçamento",
-    description: `Pago e comprometido superam o orçamento em ${money(paidAmount + committedAmount - budgetTotal)}.`,
+    description: `Pago e comprometido superam o orçamento em ${money(-budgetSummary.remaining)}.`,
     href: "/engenharia/custo-orcamento",
   });
   if (Number(proposalSummary.expiring_count ?? 0) > 0) risks.push({
@@ -593,7 +570,7 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
     cashMonths: canCash ? cashMonths : null,
     physicalMonths: canSchedule ? physicalMonths : null,
     stages: canSchedule ? stageRows : null,
-    budget: canCost ? { total: budgetTotal, paid: paidAmount, committed: committedAmount, remaining: budgetRemaining } : null,
+    budget: canCost ? budgetSummary : null,
     quality: can("execution.quality.view") ? { score: qualityScore, firstApproval: qualityFirstApproval, pending: pendingQuality.length, blocked: blockedQuality.length } : null,
     risks: risks.map(({ id, severity, title, description }) => ({ id, severity, title, description })),
   };
@@ -697,11 +674,11 @@ export default async function ModelDashboardPage({ searchParams }: { searchParam
         {can("payables.view") || can("receivables.view") ? <ModelCard title="Fluxo de caixa" subtitle="3 meses anteriores + 6 meses projetados" href="/financeiro/fluxo-de-caixa" linkLabel="Abrir fluxo completo" span={8}>{cashMonths ? <CashFlowChart rows={cashMonths} money={money} /> : <p role="status" className="dashboard-data-note">Histórico financeiro temporariamente indisponível. Atualize a página para tentar novamente.</p>}</ModelCard> : null}
         {can("sales.view") || can("projects.view") ? <ModelCard title="Comercial" subtitle="Unidades e VGV" href="/comercial/vendas" linkLabel="Abrir vendas" span={4}><CommercialSummary available={availableUnits.length} reserved={reservedCount} barter={barterCount} sold={soldUnits.length} total={activeUnits.length} vgvSold={Number(salesSummary.total_amount ?? 0)} vgvAvailable={vgvAvailable} money={money} /></ModelCard> : null}
         {can("schedule.view") ? <ModelCard title="Avanço por etapa" subtitle="Realizado versus meta prevista" href="/execucao/cronograma" linkLabel="Ver cronograma" span={5}><StageProgress rows={stageRows} /></ModelCard> : null}
-        {can("budgets.view") || can("payables.view") ? <ModelCard title="Orçamento" subtitle="Controle gerencial de custos" href="/engenharia/custo-orcamento" linkLabel="Abrir controle" span={3}><BudgetSummary total={budgetTotal} paid={paidAmount} committed={committedAmount} remaining={budgetRemaining} money={money} /></ModelCard> : null}
+        {can("budgets.view") || can("payables.view") ? <ModelCard title="Orçamento do empreendimento" subtitle="Obra + demais custos · valores cadastrados" href="/engenharia/custo-orcamento" linkLabel="Abrir controle" span={3}><BudgetSummary summary={budgetSummary} unavailable={budgetContext.unavailable} projectSelected={Boolean(projectId)} money={money} /></ModelCard> : null}
         <ModelCard title="Pontos críticos" subtitle={`${risks.length || 1} indicador(es) automático(s)`} span={4}><CriticalPoints risks={risks} /></ModelCard>
       </div>}
 
-      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetItemsResult.error || qualityResult.error || budgetStagesResult.error)
+      {(unitsResult.error || payablesResult.error || receivablesResult.error || ordersResult.error || activitiesResult.error || measurementsResult.error || weightsResult.error || budgetContext.unavailable || qualityResult.error || budgetStagesResult.error)
         ? <div className="dashboard-data-note">Alguns indicadores não puderam ser carregados. Os demais dados continuam disponíveis normalmente.</div>
         : null}
       <span className="dashboard-context-note">Contexto atual: {activeProject ? `${activeProject.code ? `${activeProject.code} · ` : ""}${activeProject.name}` : activeCompany.name}</span>

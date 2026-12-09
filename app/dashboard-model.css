@@ -11,3 +11,13 @@
 .v20-curve-content .v20-curve-table th,
 .v20-curve-content .v20-curve-table td { min-width: 0; padding: 5px 2px; }
 @media print { .v20-curve-content { min-width: 0 !important; } }
+
+.v20-budget-total { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin:5px 0 16px; font-size:12px; color:var(--muted); }
+.v20-budget-total strong { color:var(--v20-ink); font-size:21px; }
+.v20-budget-table-scroll { overflow-x:auto; }
+.v20-budget-table { border-collapse:collapse; width:100%; font-size:10px; }
+.v20-budget-table th, .v20-budget-table td { padding:9px 5px; border-bottom:1px solid var(--v20-grid); text-align:right; white-space:nowrap; }
+.v20-budget-table th:first-child { text-align:left; }
+.v20-budget-table thead th { background:var(--surface-soft,#f5f7f7); color:var(--muted); font-size:9px; }
+.v20-budget-table tfoot { font-weight:900; background:var(--v20-green-soft); }
+.v20-budget-note { color:var(--muted); font-size:10px; line-height:1.5; margin:10px 0 0; }

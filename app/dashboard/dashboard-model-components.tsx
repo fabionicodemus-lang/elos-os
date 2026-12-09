@@ -1,3 +1,4 @@
+import type { DashboardBudget } from "@/lib/dashboard-budget.mjs";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -251,36 +252,35 @@ export function StageProgress({ rows }: { rows: StageProgressRow[] }) {
   </div>)}</div> : <div className="v20-empty">As etapas aparecerão quando o cronograma tiver atividades e medições.</div>;
 }
 
-export function BudgetSummary({
-  total,
-  paid,
-  committed,
-  remaining,
-  money,
-}: {
-  total: number;
-  paid: number;
-  committed: number;
-  remaining: number;
-  money: (value: number) => string;
+export function BudgetSummary({ summary, unavailable, projectSelected, money }: {
+  summary: DashboardBudget | null; unavailable: boolean; projectSelected: boolean; money: (value: number) => string;
 }) {
-  if (!total) return <div className="v20-empty">Consolide o orçamento da obra para acompanhar custos.</div>;
-  const base = Math.max(1, total);
-  const paidPct = clamp(paid / base * 100);
-  const committedPct = clamp(committed / base * 100);
-  const remainingPct = clamp(100 - paidPct - committedPct);
-
+  if (!summary) return <div className="v20-empty" role="status">{unavailable ? "Orçamento temporariamente indisponível. Atualize a página para tentar novamente." : !projectSelected ? "Selecione um empreendimento para acompanhar seu orçamento total." : "Orçamento não disponível."}</div>;
+  const value = (amount: number | null) => amount === null ? "—" : money(amount);
+  const { total, paid, committed, remaining } = summary;
+  const denominator = Math.max(total ?? 0, (paid ?? 0) + (committed ?? 0), 1);
+  const paidPct = (paid ?? 0) / denominator * 100;
+  const committedPct = (committed ?? 0) / denominator * 100;
+  const remainingPct = Math.max(0, remaining ?? 0) / denominator * 100;
   return <>
-    <div className="v20-budget-line"><span>Total atualizado</span><b>{money(total)}</b></div>
-    <div className="v20-budget-line"><span>Pago</span><b>{money(paid)}</b></div>
-    <div className="v20-budget-line"><span>Comprometido</span><b>{money(committed)}</b></div>
-    <div className="v20-budget-line"><span>A contratar</span><b>{money(remaining)}</b></div>
-    <div className="v20-budget-stack">
-      <i className="paid" style={{ width: `${paidPct}%` }}>{paidPct > 8 ? `${Math.round(paidPct)}%` : ""}</i>
-      <i className="committed" style={{ width: `${committedPct}%` }}>{committedPct > 8 ? `${Math.round(committedPct)}%` : ""}</i>
-      <i className="remaining" style={{ width: `${remainingPct}%` }}>{remainingPct > 8 ? `${Math.round(remainingPct)}%` : ""}</i>
+    <div className="v20-budget-total"><span>Orçamento total</span><strong>{value(total)}</strong></div>
+    <div className="v20-budget-table-scroll">
+      <table className="v20-budget-table" aria-label="Orçamento, pago e comprometido por grupo">
+        <thead><tr><th scope="col">Grupo</th><th scope="col">Orçado</th><th scope="col">Pago</th><th scope="col">Comprometido<br />a pagar</th><th scope="col">Saldo</th></tr></thead>
+        <tbody>{summary.rows.map(row => <tr key={row.key}><th scope="row">{row.label}</th><td>{value(row.budget)}</td><td>{value(row.paid)}</td><td>{value(row.committed)}</td><td className={row.balance !== null && row.balance < 0 ? "v20-down" : ""}>{value(row.balance)}</td></tr>)}</tbody>
+        <tfoot><tr><th scope="row">Total</th><td>{value(total)}</td><td>{value(paid)}</td><td>{value(committed)}</td><td className={remaining !== null && remaining < 0 ? "v20-down" : ""}>{value(remaining)}</td></tr></tfoot>
+      </table>
     </div>
-    <div className="v20-legend"><span><i style={{ borderColor: "#0f8b72" }} />Pago</span><span><i style={{ borderColor: "#d79a2b" }} />Comprometido</span><span><i style={{ borderColor: "#cbd4d8" }} />A contratar</span></div>
+    {total !== null && paid !== null && committed !== null ? <>
+      <div className="v20-budget-stack" aria-label="Distribuição do orçamento total">
+        <i className="paid" style={{ width: `${paidPct}%` }}>{paidPct > 8 ? `${Math.round(paidPct)}%` : ""}</i>
+        <i className="committed" style={{ width: `${committedPct}%` }}>{committedPct > 8 ? `${Math.round(committedPct)}%` : ""}</i>
+        <i className="remaining" style={{ width: `${remainingPct}%` }}>{remainingPct > 8 ? `${Math.round(remainingPct)}%` : ""}</i>
+      </div>
+      <div className="v20-legend"><span><i style={{ borderColor: "#0f8b72" }} />Pago</span><span><i style={{ borderColor: "#d79a2b" }} />Comprometido a pagar</span><span><i style={{ borderColor: "#cbd4d8" }} />Saldo disponível</span></div>
+    </> : null}
+    <p className="v20-budget-note">Demais custos: terreno, projetos, outorga, vendas, impostos, administração e outros. Comprometido: saldo dos títulos lançados a pagar. Saldo: orçado menos pago e comprometido.</p>
+    {summary.warnings.map(warning => <p className="v20-budget-note v20-flat" key={warning}>{warning}</p>)}
   </>;
 }
 
