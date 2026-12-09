@@ -9,11 +9,14 @@ export type DashboardPhysicalActivity = {
   quantity_snapshot?: number | string | null;
 };
 export type DashboardPhysicalMeasurement = {
+  id?: string;
   activity_id: string;
   measurement_date: string;
   progress_percent: number | string;
   created_at?: string | null;
   voided_at?: string | null;
+  current_start?: string | null;
+  current_finish?: string | null;
 };
 export type DashboardPhysicalServiceWeight = {
   service_id: string | null;
@@ -24,6 +27,7 @@ export type DashboardPhysicalMonth = {
   label: string;
   planned: number;
   actual: number | null;
+  reprogrammed: number | null;
   current: boolean;
 };
 export function calculateDashboardActivityWeights(
@@ -36,4 +40,5 @@ export function buildDashboardPhysicalMonths(input: {
   serviceWeights?: DashboardPhysicalServiceWeight[];
   today?: string;
   maxMonths?: number;
+  workOnSaturday?: boolean;
 }): DashboardPhysicalMonth[];

@@ -7,7 +7,7 @@ export type DashboardReportInput = {
   commercial: { available?: number; reserved?: number; barter?: number; sold: number; total: number; vgvSold: number; vgvAvailable: number } | null;
   cash: { nextNine: number } | null;
   cashMonths: { key: string; label: string; received: number; receivable: number; paid: number; payable: number; cumulative: number }[] | null;
-  physicalMonths: { key: string; label: string; planned: number; actual: number | null; current?: boolean }[] | null;
+  physicalMonths: { key: string; label: string; planned: number; actual: number | null; reprogrammed?: number | null; current?: boolean }[] | null;
   stages: { key: string; label: string; planned: number; actual: number }[] | null;
   budget: { total: number; paid: number; committed: number; remaining: number } | null;
   quality: { score: number | null; firstApproval: number | null; pending: number; blocked: number } | null;

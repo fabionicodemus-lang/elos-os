@@ -2,6 +2,10 @@
 
 /* The plot and monthly values share one canvas and column geometry. */
 .v20-curve-content { width: 100%; }
+.v20-curve-reprogrammed { fill: none; stroke: var(--v20-blue); stroke-width: 2.5; stroke-dasharray: 3 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.v20-curve-reprogrammed-point { fill: white; stroke: var(--v20-blue); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.v20-legend i.reprogrammed { border-color: var(--v20-blue); border-top-style: dotted; }
+.v20-reprogrammed-row { color: var(--v20-blue); }
 .v20-curve-content .v20-curve-chart { padding: 0; min-height: 220px; }
 .v20-curve-content .v20-curve-table { width: 100%; table-layout: fixed; }
 .v20-curve-content .v20-curve-table th,
