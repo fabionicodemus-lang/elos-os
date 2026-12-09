@@ -25,7 +25,7 @@ test("Collection center — PostgreSQL integration", async t => {
    create table units(id uuid primary key,company_id uuid,project_id uuid,code text);
    create table sales(id uuid primary key,company_id uuid,project_id uuid,status text,total_amount numeric);
    create table payables(id uuid primary key);
-   create table receivables(id uuid primary key,company_id uuid,project_id uuid,sale_id uuid,client_id uuid,unit_id uuid,status text,description text,amount numeric,adjusted_amount numeric,due_date date,paid_amount numeric,paid_at date,bank_account_id uuid,bank_transaction_id uuid,correction_amount numeric,adjustment_index text,correction_base_month date,correction_base_value numeric,correction_reference_month date,correction_reference_value numeric,correction_locked boolean,source_system text,updated_at timestamptz);
+   create table receivables(id uuid primary key,company_id uuid,project_id uuid,sale_id uuid,client_id uuid,unit_id uuid,status text,description text,amount numeric,adjusted_amount numeric,due_date date,paid_amount numeric,paid_at date,bank_account_id uuid,bank_transaction_id uuid,correction_amount numeric,adjustment_index text,correction_base_month date,correction_base_value numeric,correction_reference_month date,correction_reference_value numeric,correction_locked boolean,source_system text,updated_at timestamptz,installment_interest_amount numeric default 0,late_fee_amount numeric default 0,other_accrual_amount numeric default 0,discount_amount numeric default 0);
    create table integration_import_rows(id uuid primary key,normalized_data jsonb);
    create table integration_import_records(company_id uuid,entity_kind text,target_id uuid,row_id uuid);
    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
@@ -41,7 +41,7 @@ test("Collection center — PostgreSQL integration", async t => {
    const statement=bankBase.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0];
    assert.ok(statement); await db.exec(statement);
   }
-  await db.exec(bank); await db.exec(migration); await db.exec(sql("20261209160000_collection_period_batch.sql"));
+  await db.exec(bank); await db.exec(migration); await db.exec(sql("20261209160000_collection_period_batch.sql")); await db.exec(sql("20261209163000_collection_inline_preferences.sql"));
   await db.exec(`insert into auth.users values('${user}');insert into companies values('${co}'),('${other}');
    select set_config('test.uid','${user}',false),set_config('test.company','${co}',false);
    insert into legal_entities values('${spe}','${co}','SPE Teste','11222333000181','active'),('${wrongSpe}','${co}','Outra SPE','11222333000262','active');
@@ -93,6 +93,26 @@ test("Collection center — PostgreSQL integration", async t => {
    assert.equal(Number(await val("select count(*) v from finance_collections where receivable_id in ($1,$2) and status='prepared'",[batchId,snapshot])),2);
    assert.equal(Number(await val("select count(*) v from finance_collections where receivable_id in ($1,$2)",[outside,paid])),0);
   });
+  await t.test("manual adjustment preserves principal, correction, receipts and rejects live or unchecked charges",async()=>{
+   const old=id(110), future=id(111), importedNew=id(112);
+   await db.exec("reset role");
+   for(const [rid,days,source] of [[old,-1,null],[future,2,null],[importedNew,-1,"eobra_snapshot"]]){
+    await q("insert into receivables(id,company_id,project_id,sale_id,client_id,unit_id,status,description,amount,adjusted_amount,due_date,source_system,paid_amount,correction_amount,correction_locked) values($1,$2,$3,$4,$5,$6,'open','Adjustment',100,110,(now() at time zone 'America/Sao_Paulo')::date+$7::int,$8,0,10,true)",[rid,co,project,sale,client,unit,days,source]);
+   }
+   await as("authenticated");
+   const adjust=(rid,fee,discount,company=co)=>q("select collection_adjust_amount($1,$2,$3,$4,'Conforme contrato')",[company,rid,fee,discount]);
+   await assert.rejects(adjust(old,2,5,other),/Sem permissão/);
+   await assert.rejects(adjust(old,0,110),/saldo após desconto/);
+   await assert.rejects(adjust(future,2,0),/antes de existir atraso/);
+   await assert.rejects(adjust(importedNew,2,5),/Conferir boleto/);
+   await assert.rejects(adjust(receivable,2,5),/Cancele a cobrança|antes de existir atraso/);
+   await adjust(old,2,5);
+   const row=(await q("select amount,correction_amount,paid_amount,late_fee_amount,discount_amount,adjusted_amount from receivables where id=$1",[old])).rows[0];
+   assert.deepEqual(Object.values(row).map(Number),[100,10,0,2,5,107]);
+   assert.equal(Number(await val("select count(*) v from finance_collection_detail_events where receivable_id=$1 and kind='amount'",[old])),1);
+   assert.equal(Number(await val("select amount v from finance_collections where id=$1",[await prep(old)])),107);
+   await assert.rejects(adjust(old,0,0),/Cancele a cobrança/);
+  });
   await t.test("registration and outbound messages require trusted adapter and verified configuration",async()=>{
    await assert.rejects(command(charge,"request"),/homologada/);
    await assert.rejects(q("select collection_verify_config($1,true,true,true,now())",[config]),/permission denied/);
@@ -106,6 +126,21 @@ test("Collection center — PostgreSQL integration", async t => {
    assert.equal(await val("select collection_schedule($1) v",[charge]),0);
    const reminders=(await q("select purpose,(scheduled_at at time zone 'America/Sao_Paulo')::time::text as local from finance_collection_messages where collection_id=$1 and purpose<>'initial'",[charge])).rows;
    assert.equal(reminders.length,4); assert.ok(reminders.every(x=>x.local==="09:00:00"));
+  });
+  await t.test("client channel preference is stored and gates queued messages",async()=>{
+   const save=(mode,company=co)=>q("select collection_save_channels($1,$2,$3)",[company,receivable,mode]);
+   await as("authenticated");
+   await assert.rejects(save("email",other),/Sem permissão/);
+   await assert.rejects(save("invalid"),/inválida/);
+   await save("email");
+   assert.equal(await val("select channel_mode v from finance_collection_client_preferences where client_id=$1 and project_id=$2",[client,project]),"email");
+   await as("service_role");
+   const m=await val("select id v from finance_collection_messages where collection_id=$1 and channel='whatsapp' and purpose='initial'",[charge]);
+   assert.equal(await val("select collection_claim_message($1) v",[m]),null);
+   assert.equal(await val("select status v from finance_collection_messages where id=$1",[m]),"pending");
+   await as("authenticated");await save("default");
+   assert.equal(await val("select channel_mode v from finance_collection_client_preferences where client_id=$1 and project_id=$2",[client,project]),"default");
+   await as("service_role");
   });
   await t.test("separate email/WA events, duplicated claim/event, failures without payment",async()=>{
    const m=(await q("select id,channel from finance_collection_messages where collection_id=$1 and purpose='initial' order by channel",[charge])).rows;
