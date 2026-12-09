@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type {
+  ElosIaBreakdownVisual,
   ElosIaCashflowVisual,
   ElosIaCostVisual,
   ElosIaMonthlyFlowVisual,
@@ -326,6 +327,23 @@ function MonthlyFlow({ visual }: { visual: ElosIaMonthlyFlowVisual }) {
   </>;
 }
 
+const toneColors: Record<ElosIaBreakdownVisual["bars"][number]["tone"], string> = { ink: colors.ink, teal: colors.teal, gold: colors.gold, alert: colors.alert, gray: colors.gray };
+
+function Breakdown({ visual }: { visual: ElosIaBreakdownVisual }) {
+  const maximum = Math.max(1, ...visual.bars.map((row) => row.value));
+  const format = (value: number) => visual.format === "money" ? money.format(value) : decimal.format(value);
+  return <>
+    <p className="elos-ia-breakdown-title">{visual.barsLabel}</p>
+    <ul className="elos-ia-breakdown" aria-label={visual.barsLabel}>
+      {visual.bars.map((row, index) => <li key={`${row.label}-${index}`}>
+        <div className="elos-ia-breakdown-label"><span>{row.label}{row.detail ? <small>{row.detail}</small> : null}</span><strong>{format(row.value)}</strong></div>
+        <div className="elos-ia-breakdown-track" aria-hidden="true"><i style={{ width: `${row.value / maximum * 100}%`, background: toneColors[row.tone] }} /></div>
+      </li>)}
+    </ul>
+    <DataTable columns={[visual.barsLabel, "Valor"]} rows={visual.bars.map((row) => [row.detail ? `${row.label} · ${row.detail}` : row.label, format(row.value)])} />
+  </>;
+}
+
 function VisualCard({ visual }: { visual: ElosIaVisual }) {
   const id = useId();
   const timestamp = queryTimestamp(visual.generatedAt);
@@ -335,7 +353,7 @@ function VisualCard({ visual }: { visual: ElosIaVisual }) {
     {visual.metrics.length ? <dl className="elos-ia-visual-metrics">{visual.metrics.map((metric, index) => <div key={`${metric.label}-${index}`} className={metric.tone ?? "neutral"}>
       <dt>{metric.label}</dt><dd title={exactMetricValue(metric)}>{metricValue(metric)}</dd>
     </div>)}</dl> : null}
-    {visual.type === "cost-composition" ? <CostComposition visual={visual} /> : visual.type === "schedule" ? <Schedule visual={visual} /> : visual.type === "cashflow" ? <Cashflow visual={visual} /> : visual.type === "result-waterfall" ? <ResultWaterfall visual={visual} /> : visual.type === "monthly-flow" ? <MonthlyFlow visual={visual} /> : <ProposalComparison visual={visual} />}
+    {visual.type === "cost-composition" ? <CostComposition visual={visual} /> : visual.type === "schedule" ? <Schedule visual={visual} /> : visual.type === "cashflow" ? <Cashflow visual={visual} /> : visual.type === "result-waterfall" ? <ResultWaterfall visual={visual} /> : visual.type === "monthly-flow" ? <MonthlyFlow visual={visual} /> : visual.type === "breakdown" ? <Breakdown visual={visual} /> : <ProposalComparison visual={visual} />}
     {visual.notes?.length ? <ul className="elos-ia-visual-notes">{visual.notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
     {visual.warnings.length ? <div className="elos-ia-visual-warnings"><strong>Sobre estes dados</strong><ul>{visual.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div> : null}
     <div className="elos-ia-visual-source"><span>Fonte: {visual.sourceLabel}</span><span>Referência: {dateLabel(visual.asOfDate)}</span>{timestamp ? <span>Consultado em {timestamp} · Brasília</span> : null}</div>

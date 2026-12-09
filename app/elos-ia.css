@@ -586,3 +586,13 @@
 @media(max-width:700px) { .elos-ia-report { flex-wrap:wrap; } .elos-ia-report-actions { width:100%; } }
 .elos-ia.compact .elos-ia-report { flex-wrap:wrap; }
 .elos-ia.compact .elos-ia-report-actions { width:100%; }
+
+/* Barras horizontais (contas, vendas, contratos, diário). */
+.elos-ia-breakdown-title { margin: 0 0 10px; color: var(--ia-muted); font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
+.elos-ia-breakdown { display: grid; gap: 11px; margin: 0 0 14px; padding: 0; list-style: none; }
+.elos-ia-breakdown-label { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 5px; font-size: 11.5px; line-height: 1.35; }
+.elos-ia-breakdown-label > span { min-width: 0; color: var(--ia-ink); }
+.elos-ia-breakdown-label small { margin-left: 8px; color: var(--ia-muted); font-size: 10px; }
+.elos-ia-breakdown-label strong { flex: none; color: var(--ia-ink); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.elos-ia-breakdown-track { height: 9px; overflow: hidden; border-radius: 5px; background: #ebe6dd; }
+.elos-ia-breakdown-track i { display: block; height: 100%; min-width: 2px; border-radius: 5px; }
