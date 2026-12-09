@@ -13,6 +13,7 @@ import "./workspace.css";
 import "./registry.css";
 import "./finance.css";
 import "./receivables.css";
+import "./collection-center.css";
 import "./indices.css";
 import "./cashflow.css";
 import "./date-range.css";

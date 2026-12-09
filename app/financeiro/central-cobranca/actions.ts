@@ -26,18 +26,6 @@ async function execute(f: FormData, rpc: string, args: Record<string, unknown>) 
 export async function saveConfig(f: FormData) {
   await execute(f, "collection_config", { p_project: value(f, "project"), p_sale: nullable(f, "sale"), p_account: value(f, "account"), p_provider: value(f, "provider"), p_agreement: value(f, "agreement"), p_reason: nullable(f, "reason"), p_email: nullable(f, "email"), p_whatsapp: nullable(f, "whatsapp"), p_time: value(f, "reminder_time") });
 }
-export async function prepare(f: FormData) {
-  await execute(f, "collection_prepare", { p_receivable: value(f, "receivable") });
-}
-export async function reviewImport(f: FormData) {
-  await execute(f, "collection_review_import", { p_receivable: value(f, "receivable"), p_reason: value(f, "reason") });
-}
-export async function command(f: FormData) {
-  await execute(f, "collection_command", { p_id: value(f, "collection"), p_action: value(f, "command"), p_reason: nullable(f, "reason") });
-}
-export async function allocate(f: FormData) {
-  await execute(f, "collection_allocate", { p_id: value(f, "collection"), p_link: value(f, "link"), p_fee: nullable(f, "fee"), p_reversal: nullable(f, "reversal"), p_reason: value(f, "reason") });
-}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const safeFilter = (s: string) => s.slice(0, 80).replace(/[,%()_*]/g, " ").trim();
@@ -73,9 +61,3 @@ export async function preparePeriod(f: FormData) {
   redirect(`${PATH}?${filters}`);
 }
 
-export async function saveChannels(f: FormData) {
-  await execute(f, "collection_save_channels", { p_receivable: value(f, "receivable"), p_mode: value(f, "channel_mode") });
-}
-export async function adjustAmount(f: FormData) {
-  await execute(f, "collection_adjust_amount", { p_receivable: value(f, "receivable"), p_late_fee: value(f, "late_fee"), p_discount: value(f, "discount"), p_reason: value(f, "reason") });
-}
