@@ -21,3 +21,6 @@
 .v20-budget-table thead th { background:var(--surface-soft,#f5f7f7); color:var(--muted); font-size:9px; }
 .v20-budget-table tfoot { font-weight:900; background:var(--v20-green-soft); }
 .v20-budget-note { color:var(--muted); font-size:10px; line-height:1.5; margin:10px 0 0; }
+
+/* Monetary labels remain visible on the cash-flow bars and every balance point. */
+.v20-cash-value{font-family:var(--font-ibm-plex),sans-serif;font-size:10px;font-weight:750;paint-order:stroke fill;stroke:#fff;stroke-width:4px;stroke-linejoin:round;font-variant-numeric:tabular-nums}.v20-cash-value.balance{font-weight:900}.v20-cash-value-guide{stroke-width:.7;opacity:.65;vector-effect:non-scaling-stroke}.v20-cash-value-note{margin:7px 0 0;font-size:10px;line-height:1.4;color:var(--muted)}

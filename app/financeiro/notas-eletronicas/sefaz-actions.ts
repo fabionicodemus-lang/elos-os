@@ -1,13 +1,17 @@
 "use server";
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createSecureContext } from "node:tls";
+import { createAuthAdminClient } from "@/lib/supabase/admin";
+import { runSefazSync } from "@/lib/sefaz/sync";
+import { parseNfeXml } from "@/lib/nfe-xml";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { decryptCertificatePassword, distributeDfe, encryptCertificatePassword } from "@/lib/sefaz-dfe";
+import { encryptCertificatePassword } from "@/lib/sefaz-dfe";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { importElectronicInvoice } from "./actions";
 
-const PATH = "/financeiro/notas-eletronicas";
+const PATH = "/financeiro/notas-eletronicas/sefaz";
 function text(formData: FormData, key: string) { return String(formData.get(key) ?? "").trim(); }
 function url(message: string, type: "success" | "error") { return `${PATH}?${new URLSearchParams({ [type]: message })}`; }
 function cleanFileName(value: string) { return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_.-]+/g, "-").slice(0, 120) || "certificado.pfx"; }
@@ -25,26 +29,34 @@ export async function saveSefazConnection(formData: FormData) {
   const stateCode = stateCodes[state.toUpperCase()];
   if (!stateCode) redirect(url("Informe a UF válida da SPE.", "error"));
   const certificate = formData.get("certificate");
-  const password = text(formData, "password");
+  const password = String(formData.get("password") ?? "");
   const environment = text(formData, "environment") === "homologation" ? "homologation" : "production";
   if (!(certificate instanceof File) || certificate.size <= 0) redirect(url("Selecione o certificado A1 .pfx ou .p12.", "error"));
-  if (certificate.size > 10 * 1024 * 1024) redirect(url("O certificado excede 10 MB.", "error"));
+  if (certificate.size > 1024 * 1024) redirect(url("O certificado excede 1 MB.", "error"));
   if (!/\.(pfx|p12)$/i.test(certificate.name)) redirect(url("O certificado precisa ser A1 no formato .pfx ou .p12.", "error"));
   if (!password) redirect(url("Informe a senha do certificado A1.", "error"));
   let encryptedPassword: string;
   try { encryptedPassword = encryptCertificatePassword(password); }
   catch (error) { redirect(url(error instanceof Error ? error.message : "Falha ao proteger a senha do certificado.", "error")); }
   const certificateBytes = await certificate.arrayBuffer();
+  try { createSecureContext({ pfx: Buffer.from(new Uint8Array(certificateBytes)), passphrase: password, minVersion: "TLSv1.2" }); }
+  catch { redirect(url("Arquivo A1 inválido ou senha incorreta. Confira o .pfx/.p12 e tente novamente.", "error")); }
+  const encryptedCertificate = encryptCertificatePassword(Buffer.from(new Uint8Array(certificateBytes)).toString("base64"));
+  const admin = createAuthAdminClient();
   const hash = createHash("sha256").update(new Uint8Array(certificateBytes).join(",")).digest("hex");
-  const storagePath = `${companyId}/${entity.data!.id}/${environment}/${hash.slice(0, 16)}-${cleanFileName(certificate.name)}`;
-  const upload = await supabase.storage.from("sefaz-certificates").upload(storagePath, certificateBytes, { contentType: "application/x-pkcs12", upsert: true });
+  const storagePath = `${companyId}/${entity.data!.id}/${environment}/${hash.slice(0, 16)}-${randomUUID()}.enc`;
+  const upload = await admin.storage.from("sefaz-certificates").upload(storagePath, new TextEncoder().encode(encryptedCertificate), { contentType: "application/octet-stream", upsert: false });
   if (upload.error) redirect(url(upload.error.message, "error"));
-  const existing = await supabase.from("finance_sefaz_connections").select("id,certificate_storage_path").eq("company_id", companyId).eq("legal_entity_id", entity.data!.id).eq("environment", environment).maybeSingle();
-  const saved = await supabase.from("finance_sefaz_connections").upsert({ company_id: companyId, legal_entity_id: entity.data!.id, environment, state_code: stateCode, tax_id: taxId, certificate_storage_path: storagePath, certificate_file_name: cleanFileName(certificate.name), certificate_password_encrypted: encryptedPassword, status: "active", updated_by: userId, created_by: userId, updated_at: new Date().toISOString() }, { onConflict: "company_id,legal_entity_id,environment" }).select("id").single();
-  if (saved.error) { await supabase.storage.from("sefaz-certificates").remove([storagePath]); redirect(url(saved.error.message, "error")); }
-  if (existing.data?.certificate_storage_path && existing.data.certificate_storage_path !== storagePath) await supabase.storage.from("sefaz-certificates").remove([existing.data.certificate_storage_path]);
+  const existing = await admin.from("finance_sefaz_connections").select("id,certificate_storage_path").eq("company_id", companyId).eq("legal_entity_id", entity.data!.id).eq("environment", environment).maybeSingle();
+  const saved = await admin.from("finance_sefaz_connections").upsert({ company_id: companyId, legal_entity_id: entity.data!.id, environment, state_code: stateCode, tax_id: taxId, certificate_storage_path: storagePath, certificate_file_name: cleanFileName(certificate.name), certificate_password_encrypted: encryptedPassword, status: "active", certificate_encrypted: true, auto_sync: text(formData, "auto_sync") === "1", updated_by: userId, created_by: userId, updated_at: new Date().toISOString() }, { onConflict: "company_id,legal_entity_id,environment" }).select("id").single();
+  if (saved.error) { await admin.storage.from("sefaz-certificates").remove([storagePath]); redirect(url(saved.error.message, "error")); }
+  if (existing.data?.certificate_storage_path && existing.data.certificate_storage_path !== storagePath) await admin.storage.from("sefaz-certificates").remove([existing.data.certificate_storage_path]);
   revalidatePath(PATH);
-  redirect(url("Certificado A1 configurado. A conexão já pode consultar os documentos destinados à SPE.", "success"));
+  let message = "Certificado A1 salvo com segurança.";
+  try { message += " " + (await runSefazSync(admin, saved.data.id, userId)).message; }
+  catch (error) { redirect(url(error instanceof Error ? error.message : "Certificado salvo; primeira consulta pendente.", "error")); }
+  revalidatePath(PATH);
+  redirect(url(message, "success"));
 }
 
 export async function syncSefazDocuments(formData: FormData) {
@@ -53,57 +65,48 @@ export async function syncSefazDocuments(formData: FormData) {
   const project = await supabase.from("projects").select("legal_entity_id").eq("company_id", companyId).eq("id", projectId).maybeSingle();
   if (!project.data?.legal_entity_id) redirect(url("O empreendimento não possui SPE vinculada.", "error"));
   const environment = text(formData, "environment") === "homologation" ? "homologation" : "production";
-  const connectionResult = await supabase.from("finance_sefaz_connections").select("*").eq("company_id", companyId).eq("legal_entity_id", project.data.legal_entity_id).eq("environment", environment).neq("status", "inactive").maybeSingle();
+  const connectionResult = await supabase.from("finance_sefaz_connections").select("id").eq("company_id", companyId).eq("legal_entity_id", project.data.legal_entity_id).eq("environment", environment).neq("status", "inactive").maybeSingle();
   if (!connectionResult.data) redirect(url("Configure o certificado A1 antes de sincronizar.", "error"));
   const connection = connectionResult.data;
-  const log = await supabase.from("finance_sefaz_sync_logs").insert({ company_id: companyId, legal_entity_id: connection.legal_entity_id, connection_id: connection.id, start_nsu: connection.last_nsu, status: "running", created_by: userId }).select("id").single();
-  let successMessage = "Sincronização concluída.";
-  try {
-    const certificate = await supabase.storage.from("sefaz-certificates").download(connection.certificate_storage_path);
-    if (certificate.error || !certificate.data) throw new Error(certificate.error?.message ?? "Certificado não encontrado no armazenamento privado.");
-    const response = await distributeDfe({ environment, stateCode: connection.state_code, taxId: connection.tax_id, lastNsu: connection.last_nsu, pfx: await certificate.data.arrayBuffer(), passphrase: decryptCertificatePassword(connection.certificate_password_encrypted) });
-    let fullCount = 0;
-    for (const document of response.documents) {
-      let storagePath: string | null = null;
-      if (document.isFullXml) {
-        fullCount += 1;
-        const safeKey = document.accessKey || `nsu-${document.nsu}`;
-        storagePath = `${companyId}/${connection.legal_entity_id}/${environment}/${safeKey}-${document.nsu}.xml`;
-        const upload = await supabase.storage.from("sefaz-dfe").upload(storagePath, new TextEncoder().encode(document.xml), { contentType: "application/xml", upsert: true });
-        if (upload.error) throw new Error(upload.error.message);
-      }
-      const inserted = await supabase.from("finance_sefaz_documents").upsert({ company_id: companyId, legal_entity_id: connection.legal_entity_id, connection_id: connection.id, nsu: document.nsu, schema_name: document.schema, access_key: document.accessKey, issuer_tax_id: document.issuerTaxId, issuer_name: document.issuerName, issue_datetime: document.issueDateTime, total_amount: document.totalAmount, sefaz_document_status: document.documentStatus, document_kind: document.isFullXml ? "full_xml" : document.schema.toLowerCase().includes("evento") ? "event" : "summary", xml_storage_path: storagePath, raw_summary: { schema: document.schema, status: document.documentStatus }, updated_at: new Date().toISOString() }, { onConflict: "connection_id,nsu,schema_name", ignoreDuplicates: false });
-      if (inserted.error && inserted.error.code !== "23505") throw new Error(inserted.error.message);
-    }
-    await supabase.from("finance_sefaz_connections").update({ last_nsu: response.lastNsu, max_nsu: response.maxNsu, last_sync_at: new Date().toISOString(), last_status_code: response.statusCode, last_status_message: response.statusMessage, status: "active", updated_by: userId, updated_at: new Date().toISOString() }).eq("id", connection.id);
-    if (log.data?.id) await supabase.from("finance_sefaz_sync_logs").update({ finished_at: new Date().toISOString(), final_nsu: response.lastNsu, max_nsu: response.maxNsu, status_code: response.statusCode, status_message: response.statusMessage, documents_received: response.documents.length, full_xml_received: fullCount, status: "success" }).eq("id", log.data.id);
-    successMessage = `${response.documents.length} documento(s) recebido(s) da SEFAZ; ${fullCount} XML(s) completo(s) disponível(is).`;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Falha inesperada ao consultar a SEFAZ.";
-    await supabase.from("finance_sefaz_connections").update({ status: "error", last_sync_at: new Date().toISOString(), last_status_message: message, updated_by: userId, updated_at: new Date().toISOString() }).eq("id", connection.id);
-    if (log.data?.id) await supabase.from("finance_sefaz_sync_logs").update({ finished_at: new Date().toISOString(), status: "error", error_message: message }).eq("id", log.data.id);
-    redirect(url(message, "error"));
-  }
+  let message: string;
+  try { message = (await runSefazSync(createAuthAdminClient(), connection.id, userId)).message; }
+  catch (error) { redirect(url(error instanceof Error ? error.message : "Falha ao consultar a SEFAZ.", "error")); }
   revalidatePath(PATH);
-  redirect(url(successMessage, "success"));
+  redirect(url(message, "success"));
 }
 
 export async function importSefazDocument(formData: FormData) {
   const documentId = text(formData, "document_id");
   const { supabase, companyId, projectId } = await requireCompanyPermission("finance.invoices.manage");
   if (!projectId) redirect(url("Selecione uma obra.", "error"));
-  const document = await supabase.from("finance_sefaz_documents").select("id,legal_entity_id,access_key,xml_storage_path,processing_status").eq("company_id", companyId).eq("id", documentId).maybeSingle();
+  const document = await supabase.from("finance_sefaz_documents").select("id,legal_entity_id,access_key,xml_storage_path,processing_status,project_id,origin_kind,origin_id").eq("company_id", companyId).eq("id", documentId).maybeSingle();
   if (!document.data?.xml_storage_path) redirect(url("Este registro ainda não possui o XML completo liberado pela SEFAZ.", "error"));
   if (document.data.processing_status === "imported") redirect(url("Este documento já foi importado.", "error"));
   const project = await supabase.from("projects").select("legal_entity_id").eq("company_id", companyId).eq("id", projectId).maybeSingle();
   if (project.data?.legal_entity_id !== document.data.legal_entity_id) redirect(url("Selecione uma obra vinculada à SPE destinatária desta NF-e.", "error"));
+  if (!document.data.origin_kind || document.data.project_id !== projectId) redirect(url("Confirme a origem da nota nesta obra antes de importar.", "error"));
   const downloaded = await supabase.storage.from("sefaz-dfe").download(document.data.xml_storage_path);
   if (downloaded.error || !downloaded.data) redirect(url(downloaded.error?.message ?? "XML não encontrado.", "error"));
   const importData = new FormData();
   importData.set("xml_file", new File([await downloaded.data.arrayBuffer()], `${document.data.access_key || document.data.id}.xml`, { type: "application/xml" }));
   importData.set("create_supplier", "1");
   importData.set("items_json", "[]");
-  importData.set("installments_json", "[]");
+  const parsed = parseNfeXml(await downloaded.data.text());
+  const due = text(formData, "due_date");
+  const installments = parsed.installments.length ? parsed.installments.map((row) => ({ number: row.number, due_date: row.dueDate, amount: row.amount, payment_method: row.paymentMethod })) : due ? [{ number: "1/1", due_date: due, amount: parsed.totals.invoice, payment_method: "Não informado" }] : [];
+  if (!installments.length) redirect(url("Informe o vencimento: esta NF-e não informa duplicatas no XML.", "error"));
+  importData.set("installments_json", JSON.stringify(installments));
+  if (document.data.origin_kind === "purchase_order") importData.set("order_id", document.data.origin_id);
   importData.set("sefaz_document_id", document.data.id);
   await importElectronicInvoice(importData);
+}
+
+export async function confirmSefazOrigin(formData: FormData) {
+  const { supabase, projectId } = await requireCompanyPermission("finance.invoices.manage");
+  if (!projectId) redirect(url("Selecione uma obra.", "error"));
+  const documentId = text(formData, "document_id");
+  const result = await supabase.rpc("confirm_sefaz_origin", { p_document_id: documentId, p_project_id: projectId, p_kind: text(formData, "origin_kind"), p_origin_id: text(formData, "origin_id") || null });
+  if (result.error) redirect(url(result.error.message, "error"));
+  revalidatePath(PATH);
+  redirect(`${PATH}?${new URLSearchParams({ document: documentId, page: String(Math.max(1, Number(text(formData, "page")) || 1)), environment: text(formData, "environment") === "homologation" ? "homologation" : "production", success: "Origem confirmada. Confira a nota antes de importar e aprovar." })}`);
 }

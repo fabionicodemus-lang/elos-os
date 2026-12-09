@@ -4,7 +4,7 @@ import { requireCompanyPermission } from "@/lib/workspace";
 import { SefazImporter } from "../sefaz-importer";
 
 export default async function SefazNfePage({ searchParams }: {
-  searchParams: Promise<{ success?: string; error?: string }>;
+  searchParams: Promise<{ success?: string; error?: string; document?: string; page?: string; environment?: string }>;
 }) {
   const params = await searchParams;
   const { supabase, company, companyId, projectId, roleKey } = await requireCompanyPermission("finance.invoices.view");
@@ -20,14 +20,17 @@ export default async function SefazNfePage({ searchParams }: {
     activeGroup="finance"
     activeItem="electronic-invoices"
     eyebrow="Financeiro · Documentos fiscais"
-    title="Importador NF-e · SEFAZ"
+    title="Notas recebidas · SEFAZ"
     description={`${company.name} · ${context} · documentos fiscais destinados à SPE pelo Ambiente Nacional da NF-e.`}
-    actions={<Link prefetch={false} className="elos-button" href="/financeiro/notas-eletronicas">Voltar às notas</Link>}
+    actions={<>{(manageResult.data === true || privileged) && projectId ? <Link prefetch={false} className="elos-button primary" href="/financeiro/notas-eletronicas?import=xml">⇧ Enviar XML</Link> : null}<Link prefetch={false} className="elos-button" href="/financeiro/notas-eletronicas">Voltar às notas</Link></>}
   >
     {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
     {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
     {!projectId ? <section className="xml-empty-state">Selecione uma obra no topo para consultar a SEFAZ da SPE correspondente.</section> : null}
     {projectId ? <SefazImporter
+      selectedDocumentId={params.document}
+      page={Number(params.page || 1)}
+      environment={params.environment}
       legalEntityId={entity?.id ?? null}
       legalEntityName={entity?.trade_name || entity?.legal_name || null}
       legalEntityCnpj={entity?.cnpj ?? null}

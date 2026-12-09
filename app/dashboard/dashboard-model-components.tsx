@@ -158,7 +158,7 @@ export function PhysicalCurve({ rows }: { rows: PhysicalMonth[] }) {
 export function CashFlowChart({ rows, money }: { rows: CashFlowMonth[]; money: (value: number) => string }) {
   if (!rows.length) return <div className="v20-empty">Cadastre contas a pagar e a receber para visualizar o fluxo.</div>;
 
-  const width = Math.max(680, rows.length * 78 + 80);
+  const width = Math.max(680, rows.length * 108 + 80);
   const height = 270;
   const left = 48;
   const right = 20;
@@ -194,18 +194,51 @@ export function CashFlowChart({ rows, money }: { rows: CashFlowMonth[]; money: (
             const payableHeight = row.payable / maxFlow * bottomRoom;
             const xx = x(index);
             return <g key={row.key}>
-              <rect x={xx - barWidth / 2} y={mid - receivedHeight} width={barWidth} height={receivedHeight} rx="3" className="v20-bar-received"><title>{row.label} · recebido {money(row.received)}</title></rect>
-              <rect x={xx - barWidth / 2} y={mid - receivedHeight - receivableHeight} width={barWidth} height={receivableHeight} rx="3" className="v20-bar-receivable"><title>{row.label} · a receber {money(row.receivable)}</title></rect>
-              <rect x={xx - barWidth / 2} y={mid} width={barWidth} height={paidHeight} rx="3" className="v20-bar-paid"><title>{row.label} · realizado {money(row.paid)}</title></rect>
-              <rect x={xx - barWidth / 2} y={mid + paidHeight} width={barWidth} height={payableHeight} rx="3" className="v20-bar-payable"><title>{row.label} · a realizar {money(row.payable)}</title></rect>
+              <rect x={xx - barWidth / 2} y={mid - receivedHeight} width={barWidth} height={receivedHeight} rx="3" className="v20-bar-received"><title>{`${row.label} · recebido: ${money(row.received)}`}</title></rect>
+              <rect x={xx - barWidth / 2} y={mid - receivedHeight - receivableHeight} width={barWidth} height={receivableHeight} rx="3" className="v20-bar-receivable"><title>{`${row.label} · a receber: ${money(row.receivable)}`}</title></rect>
+              <rect x={xx - barWidth / 2} y={mid} width={barWidth} height={paidHeight} rx="3" className="v20-bar-paid"><title>{`${row.label} · realizado: ${money(row.paid)}`}</title></rect>
+              <rect x={xx - barWidth / 2} y={mid + paidHeight} width={barWidth} height={payableHeight} rx="3" className="v20-bar-payable"><title>{`${row.label} · a realizar: ${money(row.payable)}`}</title></rect>
               <text x={xx} y={height - 11} textAnchor="middle" className="v20-chart-month-label">{row.label}</text>
             </g>;
           })}
           <polyline points={linePoints} className="v20-cumulative-line" />
-          {rows.map((row, index) => <circle key={row.key} cx={x(index)} cy={cumulativeY(row.cumulative)} r="3.2" className="v20-cumulative-point"><title>{row.label} · saldo acumulado {money(row.cumulative)}</title></circle>)}
+          {rows.map((row, index) => <circle key={row.key} cx={x(index)} cy={cumulativeY(row.cumulative)} r="3.2" className="v20-cumulative-point"><title>{`${row.label} · saldo acumulado: ${money(row.cumulative)}`}</title></circle>)}
+          {rows.map((row, index) => {
+            const receivedHeight = row.received / maxFlow * topRoom;
+            const receivableHeight = row.receivable / maxFlow * topRoom;
+            const paidHeight = row.paid / maxFlow * bottomRoom;
+            const payableHeight = row.payable / maxFlow * bottomRoom;
+            const labels = [
+              { key: "received", name: "Recebido", value: row.received, anchor: mid - receivedHeight / 2, color: "#086852" },
+              { key: "receivable", name: "A receber", value: row.receivable, anchor: mid - receivedHeight - receivableHeight / 2, color: "#34766d" },
+              { key: "paid", name: "Realizado", value: row.paid, anchor: mid + paidHeight / 2, color: "#a63636" },
+              { key: "payable", name: "A realizar", value: row.payable, anchor: mid + paidHeight + payableHeight / 2, color: "#986016" },
+              { key: "cumulative", name: "Saldo acumulado", value: row.cumulative, anchor: cumulativeY(row.cumulative), color: "#20333d" },
+            ].filter(label => label.value !== 0 || label.key === "cumulative")
+              .map(label => ({ ...label, y: label.anchor + (label.key === "cumulative" ? -12 : 3) }))
+              .sort((a, b) => a.y - b.y);
+            // Reserve a separate text row for every nonzero segment, even when a bar is tiny.
+            const gap = 18;
+            for (let i = 0; i < labels.length; i++) {
+              labels[i].y = Math.max(labels[i].y, i ? labels[i - 1].y + gap : 18);
+            }
+            for (let i = labels.length - 1; i >= 0; i--) {
+              labels[i].y = Math.min(labels[i].y, i < labels.length - 1 ? labels[i + 1].y - gap : height - 37);
+            }
+            return <g key={`values-${row.key}`} className="v20-cash-values">
+              {labels.map(label => <g key={label.key}>
+                {Math.abs(label.y - (label.anchor + (label.key === "cumulative" ? -12 : 3))) > 6 ? <path d={`M ${x(index) + barWidth / 2 + 2} ${label.anchor} h 27 V ${label.y - 3} h -5`} fill="none" stroke={label.color} className="v20-cash-value-guide" /> : null}
+                <text x={x(index)} y={label.y} textAnchor="middle" className={`v20-cash-value ${label.key === "cumulative" ? "balance" : ""}`} fill={label.color}>
+                  <title>{`${row.label} · ${label.name}: ${money(label.value)}`}</title>
+                  {new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", notation: "compact", maximumFractionDigits: 2 }).format(label.value)}
+                </text>
+              </g>)}
+            </g>;
+          })}
         </svg>
       </div>
     </div>
+    <p className="v20-cash-value-note">Valores em reais, abreviados em mil, mi ou bi. Passe o mouse sobre cada valor para ver o total exato.</p>
   </>;
 }
 

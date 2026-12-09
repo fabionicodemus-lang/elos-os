@@ -18,6 +18,7 @@ export type DistributedDocument = {
   totalAmount: number | null;
   documentStatus: string | null;
   isFullXml: boolean;
+  purchaseReferences: string[];
 };
 export type DistributionResponse = {
   statusCode: string;
@@ -84,7 +85,7 @@ function accessKeyFromXml(xml: string) {
   return inf?.[1] ?? null;
 }
 
-function parseDocument(nsu: string, schema: string, xml: string): DistributedDocument {
+export function parseDocument(nsu: string, schema: string, xml: string): DistributedDocument {
   const isFullXml = /(?:^|_)procNFe|nfeProc|procNFe/i.test(schema) || /<(?:\w+:)?nfeProc\b/i.test(xml);
   return {
     nsu,
@@ -94,9 +95,10 @@ function parseDocument(nsu: string, schema: string, xml: string): DistributedDoc
     issuerTaxId: normalizeTaxId(tag(xml, "CNPJ") ?? tag(xml, "CPF")),
     issuerName: tag(xml, "xNome"),
     issueDateTime: tag(xml, "dhEmi") ?? tag(xml, "dEmi"),
-    totalAmount: Number(tag(xml, "vNF") ?? "") || null,
+    totalAmount: tag(xml, "vNF") == null ? null : Number(tag(xml, "vNF")),
     documentStatus: tag(xml, "cSitNFe"),
     isFullXml,
+    purchaseReferences: [...new Set([...xml.matchAll(/<(?:\w+:)?xPed(?:\s[^>]*)?>([^<]+)<\/(?:\w+:)?xPed>/gi)].map((m) => m[1].trim()))],
   };
 }
 
@@ -122,7 +124,13 @@ function postSoap(url: string, body: string, pfx: ArrayBuffer, passphrase: strin
       },
     }, (response) => {
       const chunks: Uint8Array[] = [];
-      response.on("data", (chunk) => chunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk)));
+      let received = 0;
+      response.on("data", (chunk) => {
+        received += chunk.length;
+        if (received > 20 * 1024 * 1024) { response.destroy(); req.destroy(new Error("Resposta SEFAZ acima do limite de segurança.")); return; }
+        chunks.push(typeof chunk === "string" ? new TextEncoder().encode(chunk) : new Uint8Array(chunk));
+      });
+      response.on("error", reject);
       response.on("end", () => {
         const size = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
         const merged = new Uint8Array(size);
@@ -161,6 +169,10 @@ export async function distributeDfe({
   const dist = `<distDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><tpAmb>${tpAmb}</tpAmb><cUFAutor>${escapeXml(stateCode)}</cUFAutor><CNPJ>${cnpj}</CNPJ><distNSU><ultNSU>${nsu}</ultNSU></distNSU></distDFeInt>`;
   const soap = `<?xml version="1.0" encoding="utf-8"?><soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope"><soap12:Body><nfeDistDFeInteresse xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe"><nfeDadosMsg>${dist}</nfeDadosMsg></nfeDistDFeInteresse></soap12:Body></soap12:Envelope>`;
   const responseXml = await postSoap(environment === "production" ? PROD_URL : HOM_URL, soap, pfx, passphrase);
+  return parseDistributionResponse(responseXml, nsu);
+}
+
+export function parseDistributionResponse(responseXml: string, nsu = "000000000000000"): DistributionResponse {
   const payload = tag(responseXml, "retDistDFeInt") ?? responseXml;
   const statusCode = tag(payload, "cStat") ?? "";
   const statusMessage = tag(payload, "xMotivo") ?? "Resposta sem descrição";
@@ -170,7 +182,7 @@ export async function distributeDfe({
     const nsuValue = attribute(match[1], "NSU") ?? "";
     const schema = attribute(match[1], "schema") ?? "desconhecido";
     try {
-      const xml = gunzipSync(Buffer.from(match[2].replace(/\s/g, ""), "base64") as never).toString("utf8");
+      const xml = gunzipSync(Buffer.from(match[2].replace(/\s/g, ""), "base64") as never, { maxOutputLength: 10 * 1024 * 1024 }).toString("utf8");
       documents.push(parseDocument(nsuValue, schema, xml));
     } catch (error) {
       throw new Error(`Não foi possível descompactar o NSU ${nsuValue}: ${error instanceof Error ? error.message : "erro desconhecido"}`);
