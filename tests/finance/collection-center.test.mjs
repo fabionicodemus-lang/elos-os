@@ -41,7 +41,7 @@ test("Collection center — PostgreSQL integration", async t => {
    const statement=bankBase.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`))?.[0];
    assert.ok(statement); await db.exec(statement);
   }
-  await db.exec(bank); await db.exec(migration);
+  await db.exec(bank); await db.exec(migration); await db.exec(sql("20261209160000_collection_period_batch.sql"));
   await db.exec(`insert into auth.users values('${user}');insert into companies values('${co}'),('${other}');
    select set_config('test.uid','${user}',false),set_config('test.company','${co}',false);
    insert into legal_entities values('${spe}','${co}','SPE Teste','11222333000181','active'),('${wrongSpe}','${co}','Outra SPE','11222333000262','active');
@@ -53,7 +53,7 @@ test("Collection center — PostgreSQL integration", async t => {
    insert into receivables(id,company_id,project_id,sale_id,client_id,unit_id,status,description,amount,adjusted_amount,due_date,correction_amount,adjustment_index,correction_locked,source_system) values
    ('${receivable}','${co}','${project}','${sale}','${client}','${unit}','open','Mensal',900,1000,(now() at time zone 'America/Sao_Paulo')::date+2,100,'CUB-SC',false,null),
    ('${imported}','${co}','${project}','${sale}','${client}','${unit}','open','Importada',900,1000,(now() at time zone 'America/Sao_Paulo')::date+2,100,'CUB-SC',true,'eobra');
-   grant select,update on receivables to authenticated;
+   grant select,update on receivables to authenticated; grant select on projects,clients,units to authenticated;
    set role authenticated;`);
   const q=(str,params=[])=>db.query(str,params);
   const val=async(str,params=[]) => (await q(str,params)).rows[0]?.v;
@@ -73,6 +73,25 @@ test("Collection center — PostgreSQL integration", async t => {
    await assert.rejects(prep(imported),/Conferir boleto/);
    await q("select collection_review_import($1,$2,'Consulta ao banco sem boleto ativo')",[co,imported]);
    const c=await prep(imported); assert.equal(Number(await val("select amount v from finance_collections where id=$1",[c])),1000);
+  });
+  await t.test("batch respects dates, filters, duplicates, permissions and snapshot review",async()=>{
+   const batchId=id(90), snapshot=id(91), outside=id(92), paid=id(93);
+   await db.exec("reset role");
+   for (const [rid,source,due,status] of [[batchId,null,"2026-12-10","open"],[snapshot,"eobra_snapshot","2026-12-10","open"],[outside,null,"2027-01-10","open"],[paid,null,"2026-12-10","paid"]]){
+    await q("insert into receivables(id,company_id,project_id,sale_id,client_id,unit_id,status,description,amount,adjusted_amount,due_date,source_system,paid_amount) values($1,$2,$3,$4,$5,$6,$7,'Batch',100,100,$8,$9,$10)",[rid,co,project,sale,client,unit,status,due,source,status==="paid"?100:0]);
+   }
+   await as("authenticated");
+   const run=(company=co,clientFilter="Cliente teste")=>val("select collection_prepare_period($1,$2,null,'2026-12-01','2026-12-31',$3,'101','') v",[company,project,clientFilter]);
+   await assert.rejects(run(other),/Sem permissão/);
+   assert.equal((await run(co,"Outro cliente")).prepared,0);
+   await assert.rejects(prep(snapshot),/Conferir boleto/);
+   const result=await run(); assert.equal(result.prepared,1);assert.equal(result.skipped,1);
+   assert.equal((await run()).prepared,0);
+   await q("select collection_review_import($1,$2,'Consulta ao banco sem boleto ativo')",[co,snapshot]);
+   assert.equal((await run()).prepared,1);
+   assert.equal((await run()).prepared,0);
+   assert.equal(Number(await val("select count(*) v from finance_collections where receivable_id in ($1,$2) and status='prepared'",[batchId,snapshot])),2);
+   assert.equal(Number(await val("select count(*) v from finance_collections where receivable_id in ($1,$2)",[outside,paid])),0);
   });
   await t.test("registration and outbound messages require trusted adapter and verified configuration",async()=>{
    await assert.rejects(command(charge,"request"),/homologada/);
