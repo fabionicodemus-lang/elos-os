@@ -552,19 +552,38 @@ function scheduleSummary(schedule: Awaited<ReturnType<typeof loadSchedule>>, con
     measurements: schedule.measurements,
     serviceWeights: schedule.weights,
     today: context.today,
-    // Ask for one extra month to detect an oversized history, not silently
-    // display a truncated S curve as though it were the complete schedule.
-    maxMonths: 73,
+    // Long schedules (> 72 months) are reduced to a labelled window around
+    // today below; the full curve is still read so the window is exact.
+    maxMonths: 240,
   });
   const monthEnd = new Date(Date.UTC(Number(context.today.slice(0, 4)), Number(context.today.slice(5, 7)), 0, 12)).toISOString().slice(0, 10);
   const needsTodayPoint = context.today !== monthEnd && physicalMonths.some((row: { key: string }) => row.key === context.today.slice(0, 7));
   const curveTooLong = physicalMonths.length + (needsTodayPoint ? 1 : 0) > 72;
+  // Never pretend a cut curve is the whole schedule: the window is explicit
+  // (curva_janela) and the chart labels it. Cumulative values stay exact.
+  let curve = physicalMonths;
+  let curveWindow: Record<string, unknown> | null = null;
+  if (curveTooLong) {
+    const current = context.today.slice(0, 7);
+    let index = physicalMonths.findIndex((row: { key: string }) => row.key === current);
+    if (index < 0) index = physicalMonths[0].key > current ? 0 : physicalMonths.length - 1;
+    const start = Math.max(0, index - 12);
+    const end = Math.min(physicalMonths.length, index + 7);
+    curve = physicalMonths.slice(start, end);
+    curveWindow = {
+      de: curve[0].key,
+      ate: curve[curve.length - 1].key,
+      meses_na_curva_completa: physicalMonths.length,
+      inicio_da_curva: physicalMonths[0].key,
+      fim_da_curva: physicalMonths[physicalMonths.length - 1].key,
+    };
+  }
   return {
     linha_de_base: `${schedule.baseline.code} · ${schedule.baseline.name} (versão ${schedule.baseline.version}, ${schedule.baseline.status === "approved" ? "aprovada" : "não aprovada"})`,
     // The same service/activity weights as summarizeSchedule and the dashboard.
     // No future actuals or extrapolated projection is synthesized for the chart.
-    curva_fisica: curveTooLong ? [] : physicalMonths,
-    ...(curveTooLong ? { aviso_da_curva: "A curva completa ultrapassa o limite de 72 pontos do chat. Consulte o cronograma para visualizar todo o período; os indicadores abaixo continuam considerando todas as atividades." } : {}),
+    curva_fisica: curve,
+    ...(curveWindow ? { curva_janela: curveWindow, aviso_da_curva: "A curva completa é longa; curva_fisica traz só a janela de 12 meses antes a 6 meses depois de hoje (valores acumulados exatos). Os indicadores consideram todas as atividades." } : {}),
     ...summarizeSchedule({
       activities: schedule.activities,
       measurements: schedule.measurements,
@@ -929,7 +948,7 @@ async function runResumoDaObra(context: ElosIaToolContext, args: ToolArgs): Prom
     block(context.can("schedule.view"), async () => {
       const summary = scheduleSummary(await loadSchedule(context, project.id), context, { limite: 3 }) as ToolResult;
       if ("erro" in summary) return summary;
-      return { linha_de_base: summary.linha_de_base, ultima_medicao_de_avanco: summary.ultima_medicao_de_avanco, fisico_geral: summary.fisico_geral, prazo: summary.prazo, atividades: summary.atividades, curva_fisica: summary.curva_fisica, aviso_da_curva: summary.aviso_da_curva };
+      return { linha_de_base: summary.linha_de_base, ultima_medicao_de_avanco: summary.ultima_medicao_de_avanco, fisico_geral: summary.fisico_geral, prazo: summary.prazo, atividades: summary.atividades, curva_fisica: summary.curva_fisica, curva_janela: summary.curva_janela, aviso_da_curva: summary.aviso_da_curva };
     }),
     block(canCosts, async () => {
       const forecastContext = await loadForecast(context, project.id);

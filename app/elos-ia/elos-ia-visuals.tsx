@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode 
 import type {
   ElosIaCashflowVisual,
   ElosIaCostVisual,
+  ElosIaMonthlyFlowVisual,
   ElosIaProposalVisual,
   ElosIaResultVisual,
   ElosIaScheduleVisual,
@@ -164,7 +165,9 @@ function Schedule({ visual }: { visual: ElosIaScheduleVisual }) {
       const firstDate = dates[0], lastDate = dates[dates.length - 1];
       const dated = dates.length > 1 && dates.every((date, index) => Number.isFinite(date) && (index === 0 || date > dates[index - 1]));
       const x = (i: number) => dated ? left + (dates[i] - firstDate) / (lastDate - firstDate) * (right - left) : visual.points.length <= 1 ? (left + right) / 2 : left + i / (visual.points.length - 1) * (right - left);
-      const y = (value: number) => bottom - value / 100 * (bottom - top);
+      // A labelled window zooms the vertical scale; the full curve keeps 0–100%.
+      const { low, high, ticks } = visual.window ? percentDomain(visual.points.flatMap((p) => [p.planned, p.actual, p.projected])) : { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
+      const y = (value: number) => bottom - (value - low) / (high - low) * (bottom - top);
       const labels = new Set([0, visual.points.length - 1]);
       let previousLabelX = left;
       for (let i = 1; i < visual.points.length - 1; i += 1) {
@@ -174,7 +177,7 @@ function Schedule({ visual }: { visual: ElosIaScheduleVisual }) {
       const todayX = dated && today >= firstDate && today <= lastDate ? left + (today - firstDate) / (lastDate - firstDate) * (right - left) : null;
       const actualLast = visual.points.findLastIndex((point) => point.actual !== null);
       return <>
-        {[0, 25, 50, 75, 100].map((tick) => <g key={tick}><line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke={colors.grid} /><text x={left - 8} y={y(tick) + 4} textAnchor="end" className="elos-ia-plot-label">{tick}%</text></g>)}
+        {ticks.map((tick) => <g key={tick}><line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke={colors.grid} /><text x={left - 8} y={y(tick) + 4} textAnchor="end" className="elos-ia-plot-label">{decimal.format(tick)}%</text></g>)}
         {todayX !== null ? <g><line x1={todayX} x2={todayX} y1={top} y2={bottom} stroke="#9a9f96" strokeDasharray="3 4" /><text x={todayX} y={12} textAnchor="middle" className="elos-ia-plot-label">Hoje</text></g> : null}
         <path d={linePath(visual.points, (p) => p.planned, x, y)} fill="none" stroke={colors.teal} strokeWidth={2} />
         <path d={linePath(visual.points, (p) => p.actual, x, y)} fill="none" stroke={colors.ink} strokeWidth={2.5} />
@@ -187,6 +190,19 @@ function Schedule({ visual }: { visual: ElosIaScheduleVisual }) {
     <dl className="elos-ia-visual-dates"><div><dt>Término planejado</dt><dd>{dateLabel(visual.plannedFinish)}</dd></div><div><dt>Término reprogramado</dt><dd>{dateLabel(visual.projectedFinish)}</dd></div></dl>
     <DataTable columns={["Período", "Planejado", "Realizado", ...(hasProjection ? ["Reprogramado"] : [])]} rows={visual.points.map((point) => [point.label, point.planned === null ? "—" : `${decimal.format(point.planned)}%`, point.actual === null ? "—" : `${decimal.format(point.actual)}%`, ...(hasProjection ? [point.projected === null ? "—" : `${decimal.format(point.projected)}%`] : [])])} />
   </>;
+}
+
+function percentDomain(values: Array<number | null>) {
+  const known = values.filter((value): value is number => value !== null);
+  if (!known.length) return { low: 0, high: 100, ticks: [0, 25, 50, 75, 100] };
+  const min = Math.min(...known), max = Math.max(...known);
+  const rawStep = Math.max(max - min, 0.4) / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const step = ([1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= rawStep) ?? 10) * magnitude;
+  const low = Math.max(0, Math.floor(min / step) * step);
+  const high = Math.min(100, Math.max(low + step, Math.ceil(max / step) * step));
+  const ticks = Array.from({ length: Math.round((high - low) / step) + 1 }, (_, i) => Math.round((low + step * i) * 100) / 100);
+  return { low, high, ticks };
 }
 
 function axisDomain(values: number[]) {
@@ -280,6 +296,36 @@ function ProposalComparison({ visual }: { visual: ElosIaProposalVisual }) {
   </>;
 }
 
+function MonthlyFlow({ visual }: { visual: ElosIaMonthlyFlowVisual }) {
+  const incoming = visual.direction === "in";
+  const barColor = incoming ? colors.teal : colors.ink;
+  const average = visual.points.reduce((sum, point) => sum + point.value, 0) / visual.points.length;
+  const peak = visual.points.reduce((largest, point) => point.value > largest.value ? point : largest);
+  const name = incoming ? "Recebido" : "Pago";
+  return <>
+    <Legend items={[{ label: `${name} no mês`, color: barColor }, { label: "Média mensal", color: colors.gold, line: true, dashed: true }]} />
+    <Plot height={200} title={`${incoming ? "Recebimentos" : "Pagamentos"} líquidos por mês, com a média mensal tracejada.`}>{(width) => {
+      const left = 51, right = width - 12, top = 18, bottom = 165;
+      const { low, high, ticks } = axisDomain(visual.points.map((point) => point.value));
+      const y = (value: number) => bottom - (value - low) / (high - low) * (bottom - top);
+      const step = (right - left) / visual.points.length;
+      const bar = Math.max(2, Math.min(26, step * 0.68));
+      const x = (i: number) => left + step * (i + 0.5);
+      const labels = labelIndexes(visual.points.length, right - left);
+      return <>
+        <text x={left - 8} y={10} textAnchor="end" className="elos-ia-plot-label">R$</text>
+        {ticks.map((tick) => <g key={tick}><line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? "#aab8b1" : colors.grid} /><text x={left - 8} y={y(tick) + 4} textAnchor="end" className="elos-ia-plot-label">{compactNumber(tick)}</text></g>)}
+        {visual.points.map((point, i) => <g key={point.key}>
+          <rect x={x(i) - bar / 2} y={Math.min(y(point.value), y(0))} width={bar} height={Math.abs(y(point.value) - y(0))} fill={point.value < 0 ? colors.alert : barColor} opacity={point === peak ? 1 : 0.82}><title>{`${point.label}: ${money.format(point.value)}`}</title></rect>
+          {labels.has(i) ? <text x={x(i)} y={bottom + 22} textAnchor="middle" className="elos-ia-plot-label">{point.label}</text> : null}
+        </g>)}
+        <line x1={left} x2={right} y1={y(average)} y2={y(average)} stroke={colors.gold} strokeWidth={1.6} strokeDasharray="5 4" />
+      </>;
+    }}</Plot>
+    <DataTable columns={["Mês", `${name} líquido`]} rows={visual.points.map((point) => [point.label, money.format(point.value)])} />
+  </>;
+}
+
 function VisualCard({ visual }: { visual: ElosIaVisual }) {
   const id = useId();
   const timestamp = queryTimestamp(visual.generatedAt);
@@ -289,7 +335,7 @@ function VisualCard({ visual }: { visual: ElosIaVisual }) {
     {visual.metrics.length ? <dl className="elos-ia-visual-metrics">{visual.metrics.map((metric, index) => <div key={`${metric.label}-${index}`} className={metric.tone ?? "neutral"}>
       <dt>{metric.label}</dt><dd title={exactMetricValue(metric)}>{metricValue(metric)}</dd>
     </div>)}</dl> : null}
-    {visual.type === "cost-composition" ? <CostComposition visual={visual} /> : visual.type === "schedule" ? <Schedule visual={visual} /> : visual.type === "cashflow" ? <Cashflow visual={visual} /> : visual.type === "result-waterfall" ? <ResultWaterfall visual={visual} /> : <ProposalComparison visual={visual} />}
+    {visual.type === "cost-composition" ? <CostComposition visual={visual} /> : visual.type === "schedule" ? <Schedule visual={visual} /> : visual.type === "cashflow" ? <Cashflow visual={visual} /> : visual.type === "result-waterfall" ? <ResultWaterfall visual={visual} /> : visual.type === "monthly-flow" ? <MonthlyFlow visual={visual} /> : <ProposalComparison visual={visual} />}
     {visual.notes?.length ? <ul className="elos-ia-visual-notes">{visual.notes.map((note, index) => <li key={index}>{note}</li>)}</ul> : null}
     {visual.warnings.length ? <div className="elos-ia-visual-warnings"><strong>Sobre estes dados</strong><ul>{visual.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div> : null}
     <div className="elos-ia-visual-source"><span>Fonte: {visual.sourceLabel}</span><span>Referência: {dateLabel(visual.asOfDate)}</span>{timestamp ? <span>Consultado em {timestamp} · Brasília</span> : null}</div>
