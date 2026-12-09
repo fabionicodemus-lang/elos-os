@@ -191,7 +191,9 @@ export async function importElectronicInvoice(formData: FormData) {
   const upload = await supabase.storage.from("electronic-invoice-xml").upload(storagePath, bytes, { contentType: "application/xml", upsert: false });
   if (upload.error) redirect(pageUrl(upload.error.message, "error"));
 
-  const saved = await supabase.rpc("save_finance_electronic_invoice", {
+  const sefazDocumentId = optional(formData, "sefaz_document_id");
+  const saved = await supabase.rpc(sefazDocumentId ? "import_confirmed_sefaz_invoice" : "save_finance_electronic_invoice", {
+    ...(sefazDocumentId ? { p_document_id: sefazDocumentId } : {}),
     p_company_id: companyId,
     p_project_id: projectId,
     p_supplier_id: supplierId,
@@ -207,11 +209,6 @@ export async function importElectronicInvoice(formData: FormData) {
   if (saved.error || !saved.data) {
     await supabase.storage.from("electronic-invoice-xml").remove([storagePath]);
     redirect(pageUrl(saved.error?.message ?? "Não foi possível importar a NF-e.", "error"));
-  }
-
-  const sefazDocumentId = optional(formData, "sefaz_document_id");
-  if (sefazDocumentId) {
-    await supabase.from("finance_sefaz_documents").update({ processing_status: "imported", imported_invoice_id: String(saved.data), updated_at: new Date().toISOString() }).eq("company_id", companyId).eq("id", sefazDocumentId);
   }
 
   let mappingWarnings = 0;
@@ -235,6 +232,7 @@ export async function importElectronicInvoice(formData: FormData) {
   }
 
   revalidatePath(PATH);
+  revalidatePath(`${PATH}/sefaz`);
   const message = mappingWarnings
     ? `XML importado. ${mappingWarnings} associação(ões) não puderam ser memorizadas para as próximas notas.`
     : sefazDocumentId

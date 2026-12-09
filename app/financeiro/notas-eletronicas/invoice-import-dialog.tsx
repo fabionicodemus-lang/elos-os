@@ -180,7 +180,7 @@ async function loadRememberedMappings(supplierId: string): Promise<RememberedMap
   }
 }
 
-export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, receipts, receiptItems, legalEntity }: {
+export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, receipts, receiptItems, legalEntity, openOnLoad = false }: {
   suppliers: InvoiceSupplierOption[];
   inputs: InvoiceInputOption[];
   orders: InvoiceOrderOption[];
@@ -188,9 +188,13 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
   receipts: InvoiceReceiptOption[];
   receiptItems: InvoiceReceiptItemOption[];
   legalEntity: InvoiceLegalEntityOption | null;
+  openOnLoad?: boolean;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (openOnLoad && dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
+  }, [openOnLoad]);
   const [parsed, setParsed] = useState<ParsedNfe | null>(null);
   const [fileName, setFileName] = useState("");
   const [parseError, setParseError] = useState("");
@@ -273,7 +277,7 @@ export function InvoiceImportDialog({ suppliers, inputs, orders, orderItems, rec
   }
 
   return <>
-    <button className="elos-button xml-import-main" type="button" onClick={() => dialogRef.current?.showModal()}>⇧ Importar XML</button>
+    <button className="elos-button xml-import-main" type="button" onClick={() => dialogRef.current?.showModal()}>⇧ Enviar XML</button>
     <dialog ref={dialogRef} className="xml-import-dialog" onClose={reset}>
       <form action={importElectronicInvoice} encType="multipart/form-data">
         <input type="hidden" name="items_json" value={JSON.stringify(mappings)} />
