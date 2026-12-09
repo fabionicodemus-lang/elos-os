@@ -15,8 +15,12 @@ async function execute(f: FormData, rpc: string, args: Record<string, unknown>) 
   revalidatePath("/financeiro/contas-a-receber");
   revalidatePath("/financeiro/gestao-inadimplencias");
   const query = new URLSearchParams({ [error ? "error" : "success"]: error?.message ?? "Operação registrada." });
-  if (value(f, "receivable")) query.set("detail", value(f, "receivable"));
-  redirect(`${PATH}?${query}`);
+  for (const key of ["project", "account", "client", "unit", "status", "from", "to", "page"]) {
+    if (f.has("filter_" + key)) query.set(key, value(f, "filter_" + key));
+  }
+  const detail = value(f, "receivable");
+  if (detail) query.set("detail", detail);
+  redirect(`${PATH}?${query}${detail ? "#detalhe" : ""}`);
 }
 
 export async function saveConfig(f: FormData) {
@@ -67,4 +71,11 @@ export async function preparePeriod(f: FormData) {
     filters.set(result.skipped ? "error" : "success", `${result.prepared} cobrança(s) preparada(s); ${result.skipped} pendência(s). Nenhum boleto registrado ou enviado.${reasons ? " " + reasons : ""}`);
   }
   redirect(`${PATH}?${filters}`);
+}
+
+export async function saveChannels(f: FormData) {
+  await execute(f, "collection_save_channels", { p_receivable: value(f, "receivable"), p_mode: value(f, "channel_mode") });
+}
+export async function adjustAmount(f: FormData) {
+  await execute(f, "collection_adjust_amount", { p_receivable: value(f, "receivable"), p_late_fee: value(f, "late_fee"), p_discount: value(f, "discount"), p_reason: value(f, "reason") });
 }
