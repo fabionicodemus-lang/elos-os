@@ -96,7 +96,8 @@ export async function login(formData: FormData) {
     redirect(loginUrl("E-mail ou senha inválidos."));
   }
 
-  redirect("/dashboard");
+  const { data: platformAdmin } = await supabase.rpc("is_platform_admin");
+  redirect(platformAdmin === true ? "/plataforma/ambientes" : "/dashboard");
 }
 
 export async function requestPasswordReset(formData: FormData) {

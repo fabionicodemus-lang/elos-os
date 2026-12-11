@@ -21,3 +21,9 @@ export async function requirePlatformAdmin() {
     email: typeof authData.claims.email === "string" ? authData.claims.email : "Administrador",
   };
 }
+
+export async function requireBillingOwner() {
+  const context = await requirePlatformAdmin();
+  if (context.email.toLowerCase() !== "fabio.nicodemus@gmail.com") notFound();
+  return context;
+}

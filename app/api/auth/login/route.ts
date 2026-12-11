@@ -23,5 +23,6 @@ export async function POST(request: Request) {
     return loginRedirect(request, "E-mail ou senha inválidos.");
   }
 
-  return NextResponse.redirect(new URL("/dashboard", request.url), 303);
+  const { data: platformAdmin } = await supabase.rpc("is_platform_admin");
+  return NextResponse.redirect(new URL(platformAdmin === true ? "/plataforma/ambientes" : "/dashboard", request.url), 303);
 }

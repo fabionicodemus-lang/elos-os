@@ -5,5 +5,7 @@ export default async function HomePage() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
 
-  redirect(data?.claims ? "/dashboard" : "/login");
+  if (!data?.claims) redirect("/login");
+  const { data: platformAdmin } = await supabase.rpc("is_platform_admin");
+  redirect(platformAdmin === true ? "/plataforma/ambientes" : "/dashboard");
 }
