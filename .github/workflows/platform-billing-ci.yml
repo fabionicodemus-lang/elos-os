@@ -1,0 +1,23 @@
+name: Platform billing
+on:
+  pull_request:
+    paths:
+      - 'app/plataforma/cobranca/**'
+      - 'lib/platform-billing.ts'
+      - 'lib/platform-admin.ts'
+      - 'supabase/migrations/*platform_billing.sql'
+      - 'tests/platform/billing.test.mjs'
+      - '.github/workflows/platform-billing-ci.yml'
+permissions:
+  contents: read
+jobs:
+  billing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: node --experimental-strip-types --test tests/platform/billing.test.mjs
+      - run: npx eslint app/plataforma/cobranca lib/platform-billing.ts lib/platform-admin.ts

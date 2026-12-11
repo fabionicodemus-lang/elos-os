@@ -294,11 +294,14 @@ export function ShellNavigation({
           ) : null}
 
           {platformAdminHref ? (
-            <Link prefetch={false} className={`elos-main-item ${pathname.startsWith("/plataforma/") ? "active" : ""}`}
+            <><Link prefetch={false} className={`elos-main-item ${pathname.startsWith("/plataforma/") && !pathname.startsWith("/plataforma/cobranca") ? "active" : ""}`}
               href={platformAdminHref} onClick={closeMobile}>
               <span className="elos-icon">▣</span>
               <span>Administração Elos OS</span>
             </Link>
+            <Link prefetch={false} className={`elos-main-item ${pathname.startsWith("/plataforma/cobranca") ? "active" : ""}`} href="/plataforma/cobranca" onClick={closeMobile}>
+              <span className="elos-icon">$</span><span>Cobrança Elos</span>
+            </Link></>
           ) : null}
 
           {navigationGroups.map((group) => {

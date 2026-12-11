@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {PGlite} from '@electric-sql/pglite';
+import {billingAmount,billingDate,billingPeriod,billingStatus,billingMonth} from '../../lib/platform-billing.ts';
+const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+test('valores, competência, datas e estados de cobrança',()=>{
+ assert.equal(billingAmount('1499,90'),1499.9);
+ for(const v of ['-1','1.999','NaN','1e3','0']) assert.throws(()=>billingAmount(v));
+ assert.equal(billingAmount('0',true),0);
+ assert.equal(billingDate('2028-02-29'),'2028-02-29');
+ assert.throws(()=>billingDate('2026-02-29'));
+ assert.throws(()=>billingPeriod('2026-13'));
+ assert.equal(billingPeriod('2026-12'),'2026-12-01');
+ assert.match(billingMonth(),/^\d{4}-\d{2}$/);
+ assert.equal(billingStatus({status:'draft',due_date:'2026-01-01',amount:100,paid_amount:0},'2026-12-01'),'Preparada');
+ assert.equal(billingStatus({status:'registered',due_date:'2026-01-01',amount:100,paid_amount:0},'2026-12-01'),'Vencido');
+ assert.equal(billingStatus({status:'registered',due_date:'2026-01-01',amount:100,paid_amount:40},'2026-12-01'),'Parcial');
+});
+test('isolamento real, snapshots, duplicidade, auditoria e proibição de falsa baixa',async()=>{
+ const db=new PGlite(),owner=id(1),tenant=id(2),otherAdmin=id(3),company=id(4),second=id(5);
+ try {
+  await db.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema auth;
+   create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
+   create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+   create table public.companies(id uuid primary key,name text);
+   create table public.platform_admins(user_id uuid,status text);
+   grant usage on schema auth to authenticated;
+   insert into auth.users values('${owner}','fabio.nicodemus@gmail.com',now()),('${tenant}','financeiro@example.test',now()),('${otherAdmin}','admin@example.test',now());
+   insert into companies values('${company}','Cliente 1'),('${second}','Cliente 2');
+   insert into platform_admins values('${owner}','active'),('${otherAdmin}','active');
+   select set_config('test.uid','${owner}',false);`);
+  await db.exec(readFileSync(new URL('../../supabase/migrations/20261211165133_platform_billing.sql',import.meta.url),'utf8'));
+  await db.exec('set role authenticated');
+  assert.equal((await db.query('select public.is_platform_admin() allowed')).rows[0].allowed,true);
+  await db.query('insert into platform_billing_clients(company_id,name,monthly_amount) values($1,$2,100)',[company,'Cliente 1']);
+  const create=async(request=id(10),period='2026-12-01')=>(await db.query(`insert into platform_billing_invoices(company_id,request_id,kind,period,description,amount,due_date) values($1,$2,'monthly',$3,'Mensalidade',100,'2026-12-15') returning id`,[company,request,period])).rows[0].id;
+  const invoice=await create();
+  assert.equal((await db.query('select payer_name from platform_billing_invoices')).rows[0].payer_name,'Cliente 1');
+  assert.equal((await db.query('select count(*)::int n from platform_billing_events')).rows[0].n,1);
+  await assert.rejects(create(),/unique constraint/);
+  await assert.rejects(create(id(11)),/unique constraint/);
+  await db.query('update platform_billing_clients set name=$1 where company_id=$2',['Nome novo',company]);
+  assert.equal((await db.query('select payer_name from platform_billing_invoices')).rows[0].payer_name,'Cliente 1');
+  await assert.rejects(db.query("update platform_billing_invoices set paid_amount=100,paid_at=now(),status='paid'"),/permission denied/);
+  await assert.rejects(db.query("update platform_billing_invoices set status='paid'"),/row-level security|check constraint/);
+  await assert.rejects(db.query("update platform_billing_invoices set status='registering'"),/row-level security/);
+  await assert.rejects(db.query('delete from platform_billing_invoices'),/permission denied/);
+  await assert.rejects(db.query("insert into platform_billing_events(company_id,invoice_id,action,details) values($1,$2,'paid','{}')",[company,invoice]),/permission denied/);
+  const summary=async()=>(await db.query("select platform_billing_summary('2026-12-01') v")).rows[0].v;
+  assert.equal((await summary()).prepared,100);
+  for(const actor of [tenant,otherAdmin]) {
+   await db.query("select set_config('test.uid',$1,false)",[actor]);
+   assert.equal((await db.query('select public.is_platform_admin() allowed')).rows[0].allowed,false);
+   assert.equal((await db.query('select * from platform_billing_invoices')).rows.length,0);
+   assert.equal((await db.query('select * from platform_billing_clients')).rows.length,0);
+   assert.equal((await db.query('select * from platform_billing_events')).rows.length,0);
+   assert.equal((await summary()).prepared,0);
+   await assert.rejects(db.query('insert into platform_billing_clients(company_id,name) values($1,$2)',[second,'Ataque']),/row-level security/);
+  }
+  await db.query("select set_config('test.uid',$1,false)",[owner]);
+  await db.query("update platform_billing_invoices set status='cancelled' where id=$1",[invoice]);
+  assert.equal((await summary()).prepared,0);
+  await create(id(12));
+  assert.equal((await summary()).prepared,100);
+  await db.exec('reset role');
+  await db.query("update auth.users set email_confirmed_at=null where id=$1",[owner]);
+  await db.exec('set role authenticated');
+  assert.equal((await db.query('select * from platform_billing_clients')).rows.length,0);
+  await db.exec('reset role;set role anon');
+  await assert.rejects(db.query('select * from platform_billing_invoices'),/permission denied/);
+ }finally{await db.close();}
+});
