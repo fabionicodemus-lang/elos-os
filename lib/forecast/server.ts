@@ -3,9 +3,13 @@ import { loadTitlePaymentHistory } from "@/lib/finance/payment-history";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { assignActivityCosts } from "@/app/engenharia/curvas/curve-calculations.mjs";
 import { buildUnifiedForecast, type UnifiedForecastResult } from "./engine.mjs";
+import { buildPurchaseOrderCommitments } from "./purchase-orders.mjs";
 
 const BUDGET_WITHOUT_SERVICE_ID = "__budget_without_service__";
 const DAY_MS = 86_400_000;
+/** Pedido de compra sem nota: sai na data do pedido + 30 dias (decisão de Fábio, 11/12/2026). */
+export const PURCHASE_ORDER_PAYMENT_DAYS = 30;
+const OPEN_PURCHASE_ORDER_STATUSES = ["issued", "confirmed", "partially_received", "received"];
 
 type SupabaseClientLike = Awaited<ReturnType<(typeof import("@/lib/workspace"))["requireCompanyPermission"]>>["supabase"];
 
@@ -41,6 +45,11 @@ type BudgetItem = {
   service_id: string | null;
   code: string | null;
   description: string;
+  quantity: number | null;
+  material_unit_cost: number | null;
+  labor_unit_cost: number | null;
+  equipment_unit_cost: number | null;
+  other_unit_cost: number | null;
   total_direct_cost: number;
   status: "active" | "inactive";
 };
@@ -119,7 +128,59 @@ type Payable = {
   paid_amount: number | null;
   source_system: string | null;
   source_id: string | null;
+  supplier_id: string | null;
+  created_at: string;
 };
+
+type ManualInvoice = {
+  id: string;
+  document_type: string | null;
+  contract_id: string | null;
+};
+
+type PurchaseOrder = {
+  id: string;
+  order_number: string;
+  status: string;
+  supplier_id: string | null;
+  issue_date: string | null;
+  expected_delivery_date: string | null;
+  total_amount: number;
+  invoiced_amount: number;
+  source_system: string | null;
+  created_at: string;
+  suppliers: { legal_name: string; trade_name: string | null } | Array<{ legal_name: string; trade_name: string | null }> | null;
+};
+
+type PurchaseOrderItem = {
+  order_id: string;
+  cost_center_service_id: string | null;
+  total_amount: number;
+  ordered_quantity: number;
+  cancelled_quantity: number;
+};
+
+type OrderInvoice = {
+  order_id: string;
+  invoice_total: number;
+  status: string;
+};
+
+/** Pedido de compra emitido e ainda sem nota (para o detalhamento da previsão de saídas). */
+export type OpenPurchaseOrder = {
+  id: string;
+  orderNumber: string;
+  supplierName: string;
+  issueDate: string | null;
+  dueDate: string;
+  totalAmount: number;
+  pendingAmount: number;
+  imported: boolean;
+  /** Parte do pedido considerada já lançada por títulos do mesmo fornecedor emitidos depois do pedido. */
+  matchedByPayables: number;
+};
+
+type SourceKind = "material" | "contract" | "unclassified";
 
 type PayableAllocation = {
   payable_id: string;
@@ -139,6 +200,7 @@ export type ServiceFinancialMode = ServiceFinancialSetting["financial_mode"];
 
 type AllocatedFinancialSource = {
   id: string;
+  kind?: SourceKind;
   contractId: string | null;
   serviceId: string | null;
   amount: number;
@@ -158,6 +220,8 @@ export type ProjectForecastContext = {
   assignedCosts: Map<string, number>;
   /** Modo da previsão por serviço (só os que não estão no padrão "schedule"). */
   serviceFinancialModes: Map<string, ServiceFinancialMode>;
+  /** Pedidos de compra emitidos, ainda sem nota, que entraram no comprometido. */
+  openPurchaseOrders: OpenPurchaseOrder[];
   forecast: UnifiedForecastResult | null;
   errors: string[];
 };
@@ -170,6 +234,17 @@ function number(value: unknown) {
 function addDays(value: string, days: number) {
   const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
   return new Date(date.getTime() + Math.max(0, days) * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Parte material (material + equipamento) de um item do orçamento. "Outros" costuma ser
+ * empreitada/fornecimento com instalação e conta como contratação.
+ */
+function materialPartOfBudgetItem(item: BudgetItem) {
+  const material = number(item.material_unit_cost) + number(item.equipment_unit_cost);
+  const parts = material + number(item.labor_unit_cost) + number(item.other_unit_cost);
+  if (parts <= 0) return 0;
+  return number(item.total_direct_cost) * material / parts;
 }
 
 function latestProgressByActivity(measurements: ProgressMeasurement[]) {
@@ -283,6 +358,7 @@ export async function loadProjectForecast({
       progressMeasurements: [],
       assignedCosts: new Map(),
       serviceFinancialModes: new Map(),
+      openPurchaseOrders: [],
       forecast: null,
       errors: [],
     };
@@ -327,12 +403,13 @@ export async function loadProjectForecast({
       progressMeasurements: [],
       assignedCosts: new Map(),
       serviceFinancialModes: new Map(),
+      openPurchaseOrders: [],
       forecast: null,
       errors,
     };
   }
 
-  const [budgetResult, budgetItemsResult, servicesResult, activitiesResult, progressResult, contractsResult, contractItemsResult, amendmentItemsResult, contractMeasurementsResult, measurementItemsResult, payablesResult, allocationsResult, settingsResult] = await Promise.all([
+  const [budgetResult, budgetItemsResult, servicesResult, activitiesResult, progressResult, contractsResult, contractItemsResult, amendmentItemsResult, contractMeasurementsResult, measurementItemsResult, payablesResult, allocationsResult, settingsResult, manualInvoicesResult, purchaseOrdersResult] = await Promise.all([
     supabase
       .from("engineering_budgets")
       .select("id, code, name, version, status, is_base, area_m2")
@@ -343,7 +420,7 @@ export async function loadProjectForecast({
     fetchAllRows<BudgetItem>(async (from, to) => {
       const { data, error } = await supabase
         .from("engineering_budget_items")
-        .select("id, service_id, code, description, total_direct_cost, status")
+        .select("id, service_id, code, description, quantity, material_unit_cost, labor_unit_cost, equipment_unit_cost, other_unit_cost, total_direct_cost, status")
         .eq("company_id", companyId)
         .eq("budget_id", baseline.budget_id)
         .range(from, to);
@@ -434,7 +511,7 @@ export async function loadProjectForecast({
     fetchAllRows<Payable>(async (from, to) => {
       const { data, error } = await supabase
         .from("payables")
-        .select("id, status, due_date, amount, adjusted_amount, paid_at, paid_amount, source_system, source_id")
+        .select("id, status, due_date, amount, adjusted_amount, paid_at, paid_amount, source_system, source_id, supplier_id, created_at")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
         .order("id")
@@ -460,9 +537,64 @@ export async function loadProjectForecast({
         .range(from, to);
       return { data: (data ?? []) as ServiceFinancialSetting[], error };
     }),
+    fetchAllRows<ManualInvoice>(async (from, to) => {
+      const { data, error } = await supabase
+        .from("finance_manual_invoices")
+        .select("id, document_type, contract_id")
+        .eq("company_id", companyId)
+        .eq("project_id", projectId)
+        .order("id")
+        .range(from, to);
+      return { data: (data ?? []) as ManualInvoice[], error };
+    }),
+    fetchAllRows<PurchaseOrder>(async (from, to) => {
+      const { data, error } = await supabase
+        .from("procurement_purchase_orders")
+        .select("id, order_number, status, supplier_id, issue_date, expected_delivery_date, total_amount, invoiced_amount, source_system, created_at, suppliers(legal_name, trade_name)")
+        .eq("company_id", companyId)
+        .eq("project_id", projectId)
+        .in("status", OPEN_PURCHASE_ORDER_STATUSES)
+        .order("id")
+        .range(from, to);
+      return { data: (data ?? []) as unknown as PurchaseOrder[], error };
+    }),
   ]);
 
-  for (const result of [budgetResult, budgetItemsResult, servicesResult, activitiesResult, progressResult, contractsResult, contractItemsResult, amendmentItemsResult, contractMeasurementsResult, measurementItemsResult, payablesResult, allocationsResult, settingsResult]) {
+  // Itens e notas só dos pedidos em aberto (poucos), em lotes para não estourar a URL.
+  const openOrderIds = purchaseOrdersResult.data.map((order) => order.id);
+  const purchaseOrderItems: PurchaseOrderItem[] = [];
+  const orderInvoices: OrderInvoice[] = [];
+  for (let index = 0; index < openOrderIds.length; index += 100) {
+    const chunk = openOrderIds.slice(index, index + 100);
+    const [itemsResult, invoicesResult] = await Promise.all([
+      fetchAllRows<PurchaseOrderItem>(async (from, to) => {
+        const { data, error } = await supabase
+          .from("procurement_purchase_order_items")
+          .select("order_id, cost_center_service_id, total_amount, ordered_quantity, cancelled_quantity")
+          .eq("company_id", companyId)
+          .in("order_id", chunk)
+          .order("id")
+          .range(from, to);
+        return { data: (data ?? []) as PurchaseOrderItem[], error };
+      }),
+      fetchAllRows<OrderInvoice>(async (from, to) => {
+        const { data, error } = await supabase
+          .from("finance_electronic_invoices")
+          .select("order_id, invoice_total, status")
+          .eq("company_id", companyId)
+          .in("order_id", chunk)
+          .order("id")
+          .range(from, to);
+        return { data: (data ?? []) as OrderInvoice[], error };
+      }),
+    ]);
+    if (itemsResult.error?.message) errors.push(itemsResult.error.message);
+    if (invoicesResult.error?.message) errors.push(invoicesResult.error.message);
+    purchaseOrderItems.push(...itemsResult.data);
+    orderInvoices.push(...invoicesResult.data);
+  }
+
+  for (const result of [budgetResult, budgetItemsResult, servicesResult, activitiesResult, progressResult, contractsResult, contractItemsResult, amendmentItemsResult, contractMeasurementsResult, measurementItemsResult, payablesResult, allocationsResult, settingsResult, manualInvoicesResult, purchaseOrdersResult]) {
     if (result.error?.message) errors.push(result.error.message);
   }
 
@@ -476,6 +608,7 @@ export async function loadProjectForecast({
   const serviceMetadata = new Map(services.map((service) => [service.id, service]));
   const developmentServiceIds = new Set(services.filter((service) => service.development_cost_category).map((service) => service.id));
   const budgetByService = new Map<string, number>();
+  const materialBudgetByService = new Map<string, number>();
   let budgetWithoutService = 0;
   for (const item of budgetItems) {
     if (item.status !== "active") continue;
@@ -484,6 +617,7 @@ export async function loadProjectForecast({
       continue;
     }
     budgetByService.set(item.service_id, number(budgetByService.get(item.service_id)) + number(item.total_direct_cost));
+    materialBudgetByService.set(item.service_id, number(materialBudgetByService.get(item.service_id)) + materialPartOfBudgetItem(item));
   }
   const serviceFinancialModes = new Map<string, ServiceFinancialMode>();
   const servicePlanGroups = new Map<string, string>();
@@ -498,13 +632,14 @@ export async function loadProjectForecast({
     serviceFinancialModes.set(setting.service_id, "payment_plan");
     if (setting.plan_group?.trim()) servicePlanGroups.set(setting.service_id, setting.plan_group.trim());
   }
-  const forecastServices: Array<{ id: string; code: string; name: string; budgetAmount: number; financialMode?: ServiceFinancialMode; planGroup?: string | null; distributionStart?: string | null; distributionEnd?: string | null }> = [...budgetByService.entries()].map(([serviceId, budgetAmount]) => {
+  const forecastServices: Array<{ id: string; code: string; name: string; budgetAmount: number; materialBudget?: number; financialMode?: ServiceFinancialMode; planGroup?: string | null; distributionStart?: string | null; distributionEnd?: string | null }> = [...budgetByService.entries()].map(([serviceId, budgetAmount]) => {
     const metadata = serviceMetadata.get(serviceId);
     return {
       id: serviceId,
       code: metadata?.code ?? "",
       name: metadata?.description ?? "Serviço",
       budgetAmount,
+      materialBudget: materialBudgetByService.get(serviceId) ?? 0,
       financialMode: serviceFinancialModes.get(serviceId) ?? "schedule",
       planGroup: servicePlanGroups.get(serviceId) ?? null,
       distributionStart: serviceDistribution.get(serviceId)?.start ?? null,
@@ -553,6 +688,19 @@ export async function loadProjectForecast({
     itemsByMeasurement.set(item.measurement_id, rows);
   }
 
+  const manualInvoiceById = new Map(manualInvoicesResult.data.map((invoice) => [invoice.id, invoice]));
+  const payableKind = (payable: Payable, measurement: ContractMeasurement | null): SourceKind => {
+    if (measurement) return "contract";
+    const [prefix, invoiceId] = String(payable.source_id ?? "").split(":");
+    if (prefix === "nfe") return "material";
+    if (prefix === "manual_invoice") {
+      const invoice = manualInvoiceById.get(invoiceId);
+      if (invoice?.contract_id || invoice?.document_type === "service_invoice") return "contract";
+      if (invoice?.document_type === "transport") return "material";
+    }
+    return "unclassified";
+  };
+
   let paymentHistory = new Map<string, FinancialPaymentEvent[]>();
   try {
     paymentHistory = await loadTitlePaymentHistory({supabase,companyId,projectId,titleKind:"payable",titleIds:payablesResult.data.map(row => row.id)});
@@ -563,12 +711,13 @@ export async function loadProjectForecast({
   const openPayables: AllocatedFinancialSource[] = [];
   for (const payable of payablesResult.data) {
     const measurement = measurementFromPayable(payable, measurementByPayableId, measurementBySourceId);
+    const kind = payableKind(payable, measurement);
     const timeline = titleFinancialTimeline(payable,paymentHistory.get(`payable:${payable.id}`) ?? []);
     if (!timeline.history_complete || !timeline.history_dates_complete) errors.push(`Histórico por data pendente no título ${payable.id}.`);
     for (const event of timeline.entries) {
       const allocated = allocatePayable(payable,event.amount,measurement,itemsByMeasurement,allocationsByPayable,developmentServiceIds);
-      if (event.situation === "realized") actualPayments.push(...allocated.map(source => ({...source,id:`${source.id}:${event.id}`,paidAt:event.date})));
-      else openPayables.push(...allocated.map(source => ({...source,dueDate:event.date})));
+      if (event.situation === "realized") actualPayments.push(...allocated.map(source => ({...source,kind,id:`${source.id}:${event.id}`,paidAt:event.date})));
+      else openPayables.push(...allocated.map(source => ({...source,kind,dueDate:event.date})));
     }
   }
 
@@ -595,7 +744,7 @@ export async function loadProjectForecast({
   }
 
   const contractsById = new Map(contractsResult.data.map((contract) => [contract.id, contract]));
-  const commitments: Array<{ id: string; kind: "contract" | "purchase_order"; serviceId: string; amount: number; paymentDays?: number; dueDate?: string; fallbackDate?: string }> = [];
+  const commitments: Array<{ id: string; kind: "contract" | "purchase_order"; serviceId: string | null; amount: number; paymentDays?: number; dueDate?: string; fallbackDate?: string }> = [];
   for (const [key, contractValue] of contractValueByContractService.entries()) {
     const separator = key.indexOf(":");
     const contractId = key.slice(0, separator);
@@ -628,14 +777,56 @@ export async function loadProjectForecast({
     }
   }
 
+  // Pedidos de compra emitidos e ainda sem nota: comprometido na data do pedido + 30 dias,
+  // rateado pelos serviços dos itens (regras em purchase-orders.mjs).
+  const purchaseOrderResult = buildPurchaseOrderCommitments({
+    orders: purchaseOrdersResult.data.map((order) => {
+      const supplier = Array.isArray(order.suppliers) ? order.suppliers[0] : order.suppliers;
+      return {
+        id: order.id,
+        orderNumber: order.order_number,
+        supplierId: order.supplier_id,
+        supplierName: supplier?.trade_name || supplier?.legal_name || null,
+        issueDate: order.issue_date,
+        createdAt: order.created_at,
+        totalAmount: number(order.total_amount),
+        invoicedAmount: number(order.invoiced_amount),
+        imported: Boolean(order.source_system),
+      };
+    }),
+    items: purchaseOrderItems.map((item) => ({
+      orderId: item.order_id,
+      serviceId: item.cost_center_service_id,
+      totalAmount: number(item.total_amount),
+      orderedQuantity: number(item.ordered_quantity),
+      cancelledQuantity: number(item.cancelled_quantity),
+    })),
+    linkedInvoices: orderInvoices
+      .filter((invoice) => !["cancelled", "rejected"].includes(invoice.status))
+      .map((invoice) => ({ orderId: invoice.order_id, amount: number(invoice.invoice_total) })),
+    supplierPayables: payablesResult.data
+      .filter((payable) => payable.supplier_id && payable.status !== "cancelled" && !measurementFromPayable(payable, measurementByPayableId, measurementBySourceId))
+      .map((payable) => ({ supplierId: payable.supplier_id!, createdAt: payable.created_at, amount: number(payable.adjusted_amount) || number(payable.amount) })),
+    excludedServiceIds: developmentServiceIds,
+    asOfDate,
+    paymentDays: PURCHASE_ORDER_PAYMENT_DAYS,
+  });
+  for (const serviceId of purchaseOrderResult.serviceIds) {
+    if (forecastServices.some((service) => service.id === serviceId)) continue;
+    const metadata = serviceMetadata.get(serviceId);
+    forecastServices.push({ id: serviceId, code: metadata?.code ?? "", name: metadata?.description ?? "Serviço fora do orçamento", budgetAmount: 0 });
+  }
+  commitments.push(...purchaseOrderResult.commitments);
+  const openPurchaseOrders: OpenPurchaseOrder[] = purchaseOrderResult.openOrders;
+
   const forecast = buildUnifiedForecast({
     asOfDate,
     defaultPaymentDays: number(project?.forecast_default_payment_days ?? 30),
     workOnSaturday: baseline.work_on_saturday,
     services: forecastServices,
     activities: forecastActivities,
-    actualPayments: actualPayments.map((source) => ({ id: source.id, serviceId: source.serviceId, amount: source.amount, paidAt: source.paidAt! })),
-    openPayables: openPayables.map((source) => ({ id: source.id, serviceId: source.serviceId, amount: source.amount, dueDate: source.dueDate! })),
+    actualPayments: actualPayments.map((source) => ({ id: source.id, kind: source.kind, serviceId: source.serviceId, amount: source.amount, paidAt: source.paidAt! })),
+    openPayables: openPayables.map((source) => ({ id: source.id, kind: source.kind, serviceId: source.serviceId, amount: source.amount, dueDate: source.dueDate! })),
     commitments,
   });
 
@@ -650,6 +841,7 @@ export async function loadProjectForecast({
     progressMeasurements,
     assignedCosts,
     serviceFinancialModes,
+    openPurchaseOrders,
     forecast,
     errors,
   };

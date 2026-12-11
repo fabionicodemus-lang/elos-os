@@ -213,6 +213,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
       { label: "Central de Cobrança", href: can("receivables.view") ? "/financeiro/central-cobranca" : undefined, active: activeItem === "collections", disabled: !can("receivables.view") },
       { label: "Índices de Correção", href: indicesHref, active: activeItem === "correction-indices", disabled: !indicesHref },
       { label: "Fluxo de Caixa", href: cashflowHref, active: activeItem === "cashflow", disabled: !cashflowHref },
+      { label: "Previsão de Saídas", href: cashflowHref ? "/financeiro/previsao-saidas" : undefined, active: activeItem === "outflow-forecast", disabled: !cashflowHref },
       { label: "Relatórios Financeiros", href: reportsHref, active: activeItem === "reports", disabled: !reportsHref },
       { label: "Fornecedores", href: can("suppliers.view") ? "/cadastros/fornecedores" : undefined, active: activeItem === "finance-suppliers", disabled: !can("suppliers.view") },
       { label: "Notas Manuais", href: manualInvoicesHref, active: activeItem === "manual-invoices", disabled: !manualInvoicesHref },

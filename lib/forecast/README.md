@@ -19,6 +19,8 @@ Projetado Engenharia no Fluxo = comprometido ainda não faturado + a comprometer
 
 Payables abertas nunca entram na série `Projetado Engenharia`, pois já estão na série financeira `A realizar`.
 
-## Fontes futuras
+## Pedidos de compra e saídas
 
-A interface `commitments` aceita fontes com `kind: contract` e `kind: purchase_order`. A Fase 4 implementa contratos; pedidos de compra poderão ser acrescentados sem duplicar ou reescrever as fórmulas.
+- `purchase-orders.mjs`: pedidos emitidos e ainda sem nota entram no comprometido (`kind: purchase_order`) na data do pedido + 30 dias.
+- `engine.mjs` divide o a comprometer em `toBuy` (falta comprar) e `toHire` (falta contratar); a soma é sempre o a comprometer.
+- `outflow.mjs`: visão do Financeiro (Previsão de Saídas) por grau de certeza. Detalhes em `docs/previsao-financeira/07-fase-7.md`.

@@ -137,6 +137,7 @@ function buildNavigationGroups(groups: ShellNavigationGroup[], pathname: string)
       compactItem("Gestão de Inadimplências", "/financeiro/gestao-inadimplencias", findItem(finance, "/financeiro/gestao-inadimplencias"), pathname),
       compactItem("Central de Cobrança", "/financeiro/central-cobranca", findItem(finance, "/financeiro/central-cobranca"), pathname),
       compactItem("Fluxo de Caixa", "/financeiro/fluxo-de-caixa", findItem(finance, "/financeiro/fluxo-de-caixa"), pathname),
+      compactItem("Previsão de Saídas", "/financeiro/previsao-saidas", findItem(finance, "/financeiro/previsao-saidas"), pathname),
       compactItem("Relatórios", "/financeiro/relatorios", findItem(finance, "/financeiro/relatorios"), pathname),
       compactItem("Notas Manuais", "/financeiro/notas-manuais", findItem(finance, "/financeiro/notas-manuais"), pathname),
       compactItem("Notas Eletrônicas · XML", "/financeiro/notas-eletronicas", findItem(finance, "/financeiro/notas-eletronicas"), pathname),
