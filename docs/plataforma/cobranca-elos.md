@@ -5,7 +5,10 @@ A conta administradora entra em `/plataforma/ambientes` após o login. O menu e 
 ## Entregue nesta etapa
 
 - Cadastro de pagador por construtora, contatos, plano, mensalidade e dia de vencimento.
-- Preparação de mensalidades, implantação e serviços avulsos, sem criar títulos no banco.
+- Preparação de mensalidades, sem criar títulos no banco.
+- Área `/plataforma/cobranca/servicos` para implantações, orçamentos, cronogramas, acompanhamento e outros serviços. Cliente escolhido explicitamente; obra/referência opcional; valor total; pagamento à vista ou em até 120 parcelas.
+- Prévia mensal com centavos preservados e ajuste individual de valores e datas (inclusive entrada). Gravação atômica do serviço e de todas as parcelas, idempotente por solicitação.
+- Resumo por serviço com recebido e saldo previsto; acesso às cobranças de cada parcela. Cancelamento conjunto somente antes de emissão/recebimento, preservando histórico. Parcelas vinculadas não podem ser alteradas isoladamente pelo formulário genérico.
 - Identificador por envio do formulário e índice único de mensalidade por cliente/competência para impedir duplicidade.
 - Snapshot do pagador, cancelamento apenas de preparações e histórico imutável para o usuário.
 - Listagem paginada e ordenada por vencimento, filtro por mês, empresa e situação.
@@ -32,6 +35,6 @@ Documentação oficial: https://developers.sicredi.com.br/public/docs/como-obter
 
 ## Validação
 
-`node --test tests/platform/billing.test.mjs` executa casos de autorização e restrições em PostgreSQL/PGlite: usuário da construtora, outro administrador global, e-mail não confirmado, anônimo, duplicidade, snapshots, cancelamento e tentativa de fabricar recebimento.
+`node --experimental-strip-types --test tests/platform/billing*.test.mjs` executa casos de autorização e restrições em PostgreSQL/PGlite: usuário da construtora, outro administrador global, e-mail não confirmado, anônimo, duplicidade, snapshots, cancelamento e tentativa de fabricar recebimento. Os testes de serviços cobrem arredondamento, fim do mês, ano bissexto, entrada personalizada, falhas sem gravação parcial, repetição de requisição, alteração indevida de parcelas e bloqueio de cancelamento após registro bancário.
 
 Executar também lint dos arquivos alterados, TypeScript e build Next.js. A migration é aditiva e não cadastra valores/contratos nem envia cobranças reais.
