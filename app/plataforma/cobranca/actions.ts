@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireBillingOwner } from "@/lib/platform-admin";
-import { BILLING_KINDS, billingAmount, billingDate, billingPeriod } from "@/lib/platform-billing";
+import { billingAmount, billingDate, billingPeriod } from "@/lib/platform-billing";
 
 const field = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 function finish(message: string, error=false, company?:string, month?:string): never {
@@ -35,7 +35,7 @@ export async function prepareBillingInvoice(form: FormData) {
   let message='';
   try {
     const kind=field(form,'kind'),description=field(form,'description');
-    if(!(kind in BILLING_KINDS) || !description || description.length>200) throw new Error('Confira o tipo e a descrição da cobrança.');
+    if(kind!=='monthly' || !description || description.length>200) throw new Error('Confira o tipo e a descrição da cobrança.');
     const {error}=await supabase.from('platform_billing_invoices').insert({company_id:field(form,'company_id'),request_id:field(form,'request_id'),kind,description,period:billingPeriod(field(form,'period')),amount:billingAmount(field(form,'amount')),due_date:billingDate(field(form,'due_date'))});
     if(error?.code==='23505') throw new Error('Esta cobrança já foi preparada. Só é permitida uma mensalidade por cliente e competência.');
     if(error) throw new Error('Não foi possível preparar. Confirme que o cliente está ativo e os campos estão preenchidos.');
@@ -44,6 +44,6 @@ export async function prepareBillingInvoice(form: FormData) {
 }
 export async function cancelBillingDraft(form: FormData) {
   const {supabase}=await requireBillingOwner();
-  const {data,error}=await supabase.from('platform_billing_invoices').update({status:'cancelled'}).eq('id',field(form,'invoice_id')).eq('status','draft').select('id,company_id,due_date');
+  const {data,error}=await supabase.from('platform_billing_invoices').update({status:'cancelled'}).eq('id',field(form,'invoice_id')).eq('status','draft').is('service_id',null).select('id,company_id,due_date');
   finish(error || !data?.length ? 'Não foi possível cancelar: somente cobranças ainda não emitidas podem ser canceladas aqui.' : 'Cobrança preparada cancelada.',Boolean(error || !data?.length),data?.[0]?.company_id,data?.[0]?.due_date?.slice(0,7));
 }

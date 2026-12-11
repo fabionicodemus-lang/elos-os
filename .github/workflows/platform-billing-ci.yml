@@ -3,11 +3,14 @@ on:
   pull_request:
     paths:
       - 'app/plataforma/cobranca/**'
-      - 'lib/platform-billing.ts'
+      - 'lib/platform-billing*.ts'
       - 'lib/platform-admin.ts'
-      - 'supabase/migrations/*platform_billing.sql'
-      - 'tests/platform/billing.test.mjs'
+      - 'supabase/migrations/*platform_billing*.sql'
+      - 'tests/platform/billing*.test.mjs'
       - '.github/workflows/platform-billing-ci.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'eslint.config.*'
 permissions:
   contents: read
 jobs:
@@ -19,5 +22,5 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
-      - run: node --experimental-strip-types --test tests/platform/billing.test.mjs
-      - run: npx eslint app/plataforma/cobranca lib/platform-billing.ts lib/platform-admin.ts
+      - run: node --experimental-strip-types --test tests/platform/billing*.test.mjs
+      - run: npx eslint app/plataforma/cobranca lib/platform-billing*.ts lib/platform-admin.ts
