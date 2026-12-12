@@ -17,7 +17,7 @@ são separadas em quatro camadas, da mais certa para a menos certa:
 | --- | --- | --- |
 | Já lançado | títulos em aberto no contas a pagar | vencimento |
 | Sem nota | pedidos de compra emitidos sem nota + saldo de contratos ainda não medido + retenções | pedido + 30 dias; contrato pelo cronograma + prazo do contrato |
-| Falta comprar | parte material do “a comprometer” | mês do uso no cronograma |
+| Falta comprar | parte material do “a comprometer” | 30 dias após o uso no cronograma |
 | Falta contratar | parte mão de obra/empreitada do “a comprometer” | execução no cronograma + prazo padrão da obra |
 
 A tela tem: obra selecionada ou todas as obras; período de 6, 12, 24 meses ou até o fim; cartões
@@ -46,7 +46,7 @@ mês a mês com detalhamento por serviço e pedidos de compra; quadro por servi�
   divididos pela proporção do orçamento.
 - `falta comprar + falta contratar = a comprometer`, sempre. A divisão só muda o rótulo e a data.
 - Serviço em prazo fixo é todo “falta contratar”; serviço pelas parcelas continua sem a comprometer.
-- Material que falta comprar: `materialPaymentDays = 0` (pedido ~30 dias antes do uso + 30 dias de prazo).
+- Material que falta comprar: `materialPaymentDays = 30` — pago 30 dias após o uso no cronograma (decisão de Fábio, 11/12/2026; antes estava 0, no mês do uso).
 
 ### Saídas (`lib/forecast/outflow.mjs`)
 
@@ -56,7 +56,7 @@ Valores de meses anteriores ao atual vão para o mês atual e são somados como 
 ## Efeito nas telas existentes
 
 - O Fluxo de Caixa (série Projetado Engenharia) e a Previsão por serviço passam a ver os pedidos de
-  compra sem nota no comprometido e o material a comprar no mês do uso (antes, 30 dias depois).
+  compra sem nota no comprometido. O material a comprar continua 30 dias após o uso, como antes da Fase 7.
 - Totais e custo final projetado não mudam: a soma das camadas é a mesma.
 
 ## Testes

@@ -274,7 +274,7 @@ export default async function OutflowForecastPage({
             <ul>
               <li><b>Já lançado:</b> títulos em aberto no contas a pagar, no vencimento. Vencido e não pago entra no mês atual.</li>
               <li><b>Sem nota:</b> pedidos de compra emitidos e ainda sem nota (data do pedido + 30 dias) e o saldo dos contratos ainda não medido (pelo cronograma + prazo do contrato). Prazo passado entra no mês atual.</li>
-              <li><b>Falta comprar e falta contratar:</b> o que ainda não foi comprado nem contratado = orçamento − já pago − comprometido, por serviço. A divisão segue o orçamento (material × mão de obra/empreitada) e as datas seguem o cronograma: material no mês do uso, mão de obra 30 dias depois da execução.</li>
+              <li><b>Falta comprar e falta contratar:</b> o que ainda não foi comprado nem contratado = orçamento − já pago − comprometido, por serviço. A divisão segue o orçamento (material × mão de obra/empreitada) e as datas seguem o cronograma: material 30 dias após o uso e mão de obra 30 dias após a execução.</li>
               <li>Um valor nunca aparece duas vezes: quando a compra é feita ele passa de “falta comprar” para “sem nota”; quando a nota é lançada, para “já lançado”.</li>
             </ul>
           </section>
