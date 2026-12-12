@@ -7,6 +7,9 @@ export type ForecastBudgetService = {
   description?: string | null;
   budgetAmount?: number | string | null;
   budget_amount?: number | string | null;
+  /** Parte do orçamento que é material/equipamento; o resto é mão de obra/empreitada. */
+  materialBudget?: number | string | null;
+  material_budget?: number | string | null;
   /** "payment_plan": previsão financeira pelas parcelas do contrato (títulos), sem distribuir pelo cronograma. */
   financialMode?: ForecastFinancialMode | null;
   financial_mode?: ForecastFinancialMode | null;
@@ -44,8 +47,12 @@ export type ForecastActivity = {
   assigned_cost?: number | string | null;
 };
 
+/** material: pedido/nota de produto · contract: contrato/medição/nota de serviço · outro: sem classificação. */
+export type ForecastSourceKind = "material" | "contract" | "purchase_order" | "unclassified";
+
 export type ForecastDatedSource = {
   id: string;
+  kind?: ForecastSourceKind | string | null;
   serviceId?: string | null;
   service_id?: string | null;
   amount: number | string;
@@ -75,6 +82,10 @@ export type ForecastMonth = {
   committedFuture: number;
   committed: number;
   toCommit: number;
+  /** Parte do a comprometer que é material ainda não comprado. */
+  toBuy: number;
+  /** Parte do a comprometer que é mão de obra/empreitada ainda não contratada. */
+  toHire: number;
   projected: number;
   engineeringProjected: number;
   cumulativeActual: number;
@@ -89,6 +100,7 @@ export type ForecastServiceRow = {
   code: string;
   name: string;
   budgetAmount: number;
+  materialBudget: number;
   financialMode: ForecastFinancialMode;
   planGroup: string | null;
   distributionStart: string | null;
@@ -98,10 +110,12 @@ export type ForecastServiceRow = {
   committedFuture: number;
   committed: number;
   toCommit: number;
+  toBuy: number;
+  toHire: number;
   projectedCost: number;
   deviation: number;
   deviationPercent: number;
-  monthly: Array<Pick<ForecastMonth, "key" | "actual" | "committedPayable" | "committedFuture" | "committed" | "toCommit" | "projected" | "engineeringProjected">>;
+  monthly: Array<Pick<ForecastMonth, "key" | "actual" | "committedPayable" | "committedFuture" | "committed" | "toCommit" | "toBuy" | "toHire" | "projected" | "engineeringProjected">>;
 };
 
 export type UnifiedForecastResult = {
@@ -116,6 +130,8 @@ export type UnifiedForecastResult = {
     committedFuture: number;
     committed: number;
     toCommit: number;
+    toBuy: number;
+    toHire: number;
     projectedCost: number;
     deviation: number;
     deviationPercent: number;
@@ -136,9 +152,18 @@ export function buildServiceScheduleProfiles(
   workOnSaturday?: boolean,
 ): Map<string, Map<string, number>>;
 
+export function splitToCommit(input: {
+  toCommit: number;
+  budgetAmount: number;
+  materialBudget: number;
+  consumed?: { material: number; contract: number; unclassified: number } | null;
+}): { toBuy: number; toHire: number };
+
 export function buildUnifiedForecast(input: {
   asOfDate: string;
   defaultPaymentDays?: number;
+  /** Dias entre o uso do material no cronograma e o pagamento (padrão 0: pedido ~30 dias antes + 30 de prazo). */
+  materialPaymentDays?: number;
   workOnSaturday?: boolean;
   services: ForecastBudgetService[];
   activities?: ForecastActivity[];
