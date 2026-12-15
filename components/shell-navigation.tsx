@@ -167,6 +167,7 @@ function buildNavigationGroups(groups: ShellNavigationGroup[], pathname: string)
     active: Boolean(hr?.active),
     items: [
       compactItem("Colaboradores", "/rh/colaboradores", findItem(hr, "/rh/colaboradores"), pathname),
+      ...(findItem(hr, "/rh/ponto") ? [compactItem("Ponto", "/rh/ponto", findItem(hr, "/rh/ponto"), pathname)] : []),
       compactItem("Folha de Pagamento", "/rh/folha", findItem(hr, "/rh/folha"), pathname),
     ],
   };

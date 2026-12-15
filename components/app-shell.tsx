@@ -1,3 +1,4 @@
+import { clockAccess } from "@/lib/attendance/access";
 import type { ReactNode } from "react";
 import { APP_VERSION_LABEL } from "@/lib/version";
 import { logout, selectWorkspace } from "@/app/dashboard/actions";
@@ -94,6 +95,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
   const electronicInvoicesHref = can("finance.invoices.view") ? "/financeiro/notas-eletronicas" : undefined;
   const bankAccountsHref = can("finance.bank_accounts.view") ? "/financeiro/contas-bancarias" : undefined;
   const taxesHref = can("finance.taxes.view") ? "/financeiro/impostos" : undefined;
+  const clock = await clockAccess({ supabase, companyId, projectId });
   const hrEmployeesHref = can("hr.employees.view") || can("hr.employees.manage") ? "/rh/colaboradores" : undefined;
   const hrPayrollHref = can("hr.payroll.view") || can("hr.payroll.manage") || can("hr.payroll.approve") ? "/rh/folha" : undefined;
   const proposalsHref = can("commercial.proposals.view") ? "/comercial/propostas" : undefined;
@@ -202,6 +204,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
     { key: "hr", label: "RH", icon: "♧", active: activeGroup === "hr", items: [
       { label: "Cadastros", sectionLabel: "Cadastros" },
       { label: "Colaboradores", href: hrEmployeesHref, active: activeItem === "hr-employees", disabled: !hrEmployeesHref },
+      ...(clock ? [{ label: "Ponto", href: "/rh/ponto", active: activeItem === "hr-clock" }] : []),
       { label: "Folha e financeiro", sectionLabel: "Folha e financeiro" },
       { label: "Folha de Pagamento", href: hrPayrollHref, active: activeItem === "hr-payroll", disabled: !hrPayrollHref },
       { label: "Contas a Pagar da Folha", href: can("payables.view") ? "/financeiro/contas-a-pagar?q=RH" : undefined, active: activeItem === "hr-payables", disabled: !can("payables.view") },
