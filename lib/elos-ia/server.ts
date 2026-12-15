@@ -1,4 +1,3 @@
-import { revalidatePath } from "next/cache";
 import { REPORT_TOOL, reportToolSchemas, reportInstructions, generateFinancialReport } from "./report-tool";
 import { isFinancialReportRequest, type ReportCard } from "@/lib/reports/catalog.mjs";
 // Elos IA — orquestração de uma pergunta (somente servidor).
@@ -161,7 +160,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   }catch(error){console.error("[elos-ia] Falha nos anexos",error);return {ok:false,status:400,error:error instanceof Error?error.message:"Não foi possível preparar os anexos."};}
 
   const toolContext:ElosIaToolContext={supabase:workspace.supabase,companyId:workspace.companyId,activeProjectId:activeProject?.id??null,projects,today,can:access.can,cache:new Map()};
-  const actionContext:ElosIaActionToolContext={...toolContext,materialCommand:String(input.routingQuestion??question),userId:workspace.userId,turnId,persona:persona.key,attachmentNames:registeredAttachments.map((file)=>file.fileName)};
+  const actionContext:ElosIaActionToolContext={...toolContext,userId:workspace.userId,turnId,persona:persona.key,attachmentNames:registeredAttachments.map((file)=>file.fileName)};
   const baseInstructions=buildElosIaInstructions(persona,{today,companyName:workspace.company.name,activeProjectLabel:activeProject?[activeProject.code,activeProject.name].filter(Boolean).join(" · "):null,projectCount:projects.length,userName:profileResult.data?.full_name?.trim()||workspace.email.split("@")[0]||"Usuário",roleName:workspace.role.name??workspace.roleKey});
   const reportsEnabled=persona.key==="diretoria"||persona.key==="financeiro";
   const instructions=baseInstructions+(reportsEnabled?"\n"+reportInstructions:"");
@@ -230,9 +229,6 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       : isElosIaCommercialTool(name) ? runElosIaCommercialTool(toolContext,commercialTools,name,args)
       : runElosIaTool(toolContext,persona.tools,name,args)
     );
-    if(name==="preparar_solicitacao_materiais" && result && typeof result==="object" && "solicitacao_criada" in result && result.solicitacao_criada){
-      for(const path of ["/execucao/solicitacoes-materiais","/engenharia/planejamento-suprimentos","/dashboard"])revalidatePath(path);
-    }
     observations.push({ sequence, name, args, result });
     return result;
   };
@@ -247,9 +243,14 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     const request=actions.find(a=>a.actionType==="execution_material_request");
     if(!request)return null;
     if(request.status==="executed"&&request.preview.number)return `Solicitação **${request.preview.number}** criada e enviada para aprovação.`;
-    const issue=observations.find(o=>o.name==="preparar_solicitacao_materiais")?.result as {erro?:string}|undefined;
-    if(issue?.erro)return issue.erro;
-    return "Preparei a solicitação. Confira os itens e complete os campos pendentes no cartão para enviar à aprovação.";
+    const items=Array.isArray(request.preview.items)?request.preview.items:[];
+    const count=items.filter(item=>!item.inputId).length;
+    const notices=["Preparei a prévia da solicitação."];
+    if(count)notices.push(count===1?"Um insumo precisa de cadastro.":`${count} insumos precisam de cadastro.`);
+    if(!request.preview.neededDate)notices.push("Informe a data de necessidade no cartão.");
+    if(items.some(item=>item.suggested||!item.serviceId))notices.push("Confira o serviço de cada item.");
+    notices.push(count?"O botão confirma os novos cadastros e envia a solicitação para aprovação.":"Clique em **Enviar para aprovação** para criar a solicitação.");
+    return notices.join(" ");
   }
   let firstModelCall=true;
   const requestText=String(routingQuestion).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();

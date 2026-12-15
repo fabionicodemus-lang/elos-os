@@ -39,40 +39,6 @@ function terms(value: string) {
   return normalize(value.normalize("NFKC").replace(/(\d)[,.](\d)/g, "$1d$2").replace(/(\d)(mm|cm|m)\b/gi,"$1 $2"))
     .split(" ").filter(w => w && !["da","de","do","para","em"].includes(w)).map(w => w.length>3 ? w.replace(/s$/, "") : w);
 }
-// Direct submission is authorized by the current plain-text command alone.
-// The model cannot grant this with a flag, a previous turn or an attachment.
-export function directRequest(question:string,date:string,today:string,project:string,rows:{
-  requested:string;description:string;code:string|null;unit:string;quantity:number;
-  serviceId:string|null;suggested:boolean;scope:string;notes:string;
-}[]) {
-  if(!date || !rows.length || /[?]/.test(question))return false;
-  const lines=question.trim().split(/[:\n;]+/).map(s=>s.trim()).filter(Boolean);
-  const head=lines.shift()?.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()??"";
-  if(lines.length!==rows.length)return false;
-  const command=/^(?:por favor,? )?(?:(?:faca|fazer|faz|criar|crie|abrir|abra|gere|gerar|registre|registrar|envie|enviar) (?:uma |a )?solicitacao de (?:material|materiais|insumos)|solicite|solicitar)\b/;
-  if(!command.test(head))return false;
-  const br=date.split("-").reverse().join("/");
-  const day=date===today?"hoje":date===new Date(Date.parse(today)+86400000).toISOString().slice(0,10)?"amanha":"";
-  const explicit=[br,date,day].find(v=>v && head.split(/\s+/).includes(v));
-  if(!explicit)return false;
-  let context=normalize(head.replace(command,"").replace(explicit,""));
-  // Reject extra instructions, other projects and unmatched qualifiers.
-  const scopes=new Set(rows.map(r=>normalize(r.scope)).filter(Boolean));
-  if(scopes.size>1)return false;
-  for(const scope of scopes){
-    if(!(" "+context+" ").includes(" "+scope+" "))return false;
-    context=context.replace(scope," ");
-  }
-  const remaining=normalize(context).split(" ").filter(w=>!["","a","o","para","na","no","da","do","de","obra","dia","em","entrega"].includes(w));
-  if(remaining.length && !(" "+normalize(project)+" ").includes(" "+remaining.join(" ")+" "))return false;
-  return rows.every((row,index)=>{
-    if(!row.code || !row.serviceId || row.suggested || row.notes)return false;
-    const match=lines[index].match(/^[-•]?\s*(\d+(?:,\d+)?)\s*([^\s]+)\s+(?:de\s+)?(.+)$/i);
-    if(!match || Number(match[1].replace(",","."))!==row.quantity || unitKey(match[2])!==unitKey(row.unit))return false;
-    const label=match[3].trim().toLowerCase();
-    return label===row.code.toLowerCase() || label===row.description.toLowerCase();
-  });
-}
 function matches(label: string, row: Service) {
   const words = terms(label), candidate = terms(row.description);
   return (clean(row.code).toLowerCase() === label.toLowerCase()) || (words.length>0 && words.every(w => candidate.includes(w)));
@@ -148,22 +114,13 @@ export async function prepareMaterialRequest(ctx:ElosIaActionToolContext, args:R
   });
   const preview={kind:"execution_material_request",project:project.name,budgetId,budgetCode:budget.data.code,neededDate:date||null,
     notes:clean(args.observacoes),items:lines,centers};
-  const direct=ctx.activeProjectId===project.id && !ctx.attachmentNames.length && !preview.notes &&
-    directRequest(ctx.materialCommand??"",date,ctx.today,project.name,lines);
   const result=await supabase.from("ai_action_proposals").insert({
     company_id:companyId,project_id:project.id,turn_id:ctx.turnId,created_by:ctx.userId,persona:ctx.persona,
     action_type:preview.kind,required_permission:"execution.material_requests.manage",title:"Solicitação de materiais · "+project.name,
     summary:lines.length+(lines.length===1?" item · ":" itens · ")+budget.data.code,payload:preview,preview,
   }).select("id").single();
   if(result.error||!result.data)throw new Error("Não foi possível salvar a prévia da solicitação. Nenhum item foi lançado.");
-  if(direct) {
-    const submitted=await supabase.rpc("ai_submit_material_request",{p_proposal:result.data.id,p_company:companyId,p_project:project.id,
-      p_review:{neededDate:date,services:lines.map(i=>i.serviceId),createInputs:false,automatic:true}});
-    if(!submitted.error && submitted.data?.number)return {solicitacao_criada:true,numero:submitted.data.number,obra:project.name,
-      instrucao:"Informe o número da solicitação enviada para aprovação. Não houve aprovação nem compra."};
-    return {erro:submitted.error?.message||"Confira o estado da solicitação no cartão antes de repetir o envio."};
-  }
   return {acao_preparada:true,action_id:result.data.id,obra:project.name,novos_insumos:lines.filter(i=>!i.inputId).map(i=>i.description),
     data_pendente:!date,servico_pendente:lines.some(i=>!i.serviceId||i.suggested),
-    instrucao:"Solicitação pronta no cartão do chat. Informe o que precisa ser conferido no cartão antes de enviar para aprovação. Ainda não foi registrada."};
+    instrucao:"Mostre a prévia. A solicitação e eventuais novos insumos só serão gravados quando o usuário clicar no cartão."};
 }

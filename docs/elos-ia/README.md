@@ -8,7 +8,7 @@ O fluxo padrão de escrita é
 
 **ler → interpretar → preparar proposta imutável → humano revisar → revalidar permissão → executar pela regra oficial do Elos**
 
-Uma prévia não comprova o envio. A solicitação de materiais admite envio direto para aprovação nas condições abaixo.
+A IA prepara a prévia. Somente a confirmação humana no sistema pode criar o registro operacional.
 
 ## Como funciona
 
@@ -28,13 +28,7 @@ Arquivos e documentos são tratados como **dados não confiáveis**. Instruçõe
 
 ### Obra — solicitação de materiais
 
-Engenharia e Diretoria podem usar `preparar_solicitacao_materiais` com acesso aos insumos, serviços e orçamento e permissão `execution.material_requests.manage`. A IA usa o orçamento base aprovado. Para enviar diretamente à aprovação, indique a data no cabeçalho e escreva uma linha por material, com quantidade, unidade e descrição exata ou código do catálogo.
-
-> Faça uma solicitação de materiais para estrutura amanhã
->
-> 200 un CUBETA
-
-O servidor verifica o comando atual e a obra ativa. Anexos, itens novos, serviços sugeridos e campos pendentes exigem conferência no cartão. Apenas o autor pode enviá-lo. O botão de cadastro de novos insumos exige `inputs.manage`. A função `ai_submit_material_request` grava os insumos e chama `save_execution_material_request` na mesma transação. Repetir a confirmação devolve a mesma SM. A compra e a aprovação continuam no fluxo normal.
+Engenharia e Diretoria podem usar `preparar_solicitacao_materiais` com acesso aos insumos, serviços e orçamento e permissão `execution.material_requests.manage`. A IA usa o orçamento base aprovado. O chat mostra uma prévia mesmo quando a lista está completa. O autor pode preencher a data de necessidade e conferir os serviços. Somente o clique em **Enviar para aprovação** cria a solicitação. Se houver insumos novos, o cartão oferece **Cadastrar insumos e solicitar**. Essa opção exige `inputs.manage`. A função `ai_submit_material_request` grava os insumos e chama `save_execution_material_request` na mesma transação. Repetir a confirmação devolve a mesma SM. A compra e a aprovação continuam no fluxo normal.
 
 ### Suprimentos — proposta de fornecedor
 
