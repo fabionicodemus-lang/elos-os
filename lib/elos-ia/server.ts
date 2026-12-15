@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { REPORT_TOOL, reportToolSchemas, reportInstructions, generateFinancialReport } from "./report-tool";
 import { isFinancialReportRequest, type ReportCard } from "@/lib/reports/catalog.mjs";
 // Elos IA — orquestração de uma pergunta (somente servidor).
@@ -86,11 +87,11 @@ function toolLabel(name:string){
 async function loadTurnActions(access:ElosIaAccess,turnId:string):Promise<ElosIaActionView[]> {
   const { workspace }=access;
   const query=await workspace.supabase.from("ai_action_proposals")
-    .select("id,action_type,title,summary,preview,status,required_permission,created_at,expires_at")
+    .select("id,action_type,title,summary,preview,status,required_permission,created_at,expires_at,result")
     .eq("company_id",workspace.companyId).eq("turn_id",turnId).order("created_at");
   if(query.error){console.error("[elos-ia] Falha ao ler ações preparadas:",query.error.message);return [];}
   return (query.data??[]).map((row)=>({
-    id:row.id,actionType:row.action_type,title:row.title,summary:row.summary,preview:(row.preview??{}) as Record<string,unknown>,status:row.status,
+    id:row.id,actionType:row.action_type,title:row.title,summary:row.summary,preview:row.action_type==="execution_material_request" && row.result?{...row.preview,number:row.result.number}:(row.preview??{}) as Record<string,unknown>,status:row.status,
     requiredPermission:row.required_permission,canExecute:access.can(row.required_permission),createdAt:row.created_at,expiresAt:row.expires_at,
   }));
 }
@@ -160,7 +161,7 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
   }catch(error){console.error("[elos-ia] Falha nos anexos",error);return {ok:false,status:400,error:error instanceof Error?error.message:"Não foi possível preparar os anexos."};}
 
   const toolContext:ElosIaToolContext={supabase:workspace.supabase,companyId:workspace.companyId,activeProjectId:activeProject?.id??null,projects,today,can:access.can,cache:new Map()};
-  const actionContext:ElosIaActionToolContext={...toolContext,userId:workspace.userId,turnId,persona:persona.key,attachmentNames:registeredAttachments.map((file)=>file.fileName)};
+  const actionContext:ElosIaActionToolContext={...toolContext,materialCommand:String(input.routingQuestion??question),userId:workspace.userId,turnId,persona:persona.key,attachmentNames:registeredAttachments.map((file)=>file.fileName)};
   const baseInstructions=buildElosIaInstructions(persona,{today,companyName:workspace.company.name,activeProjectLabel:activeProject?[activeProject.code,activeProject.name].filter(Boolean).join(" · "):null,projectCount:projects.length,userName:profileResult.data?.full_name?.trim()||workspace.email.split("@")[0]||"Usuário",roleName:workspace.role.name??workspace.roleKey});
   const reportsEnabled=persona.key==="diretoria"||persona.key==="financeiro";
   const instructions=baseInstructions+(reportsEnabled?"\n"+reportInstructions:"");
@@ -211,9 +212,14 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
 
   const observations: ElosIaToolObservation[] = [];
   let nextSequence = 0;
+  let materialAttempted=false;
   const runObservedTool = async (name: string, args: Record<string, unknown>) => {
     // Sequence is assigned before await: runAgentTurn executes each round in parallel.
     const sequence = nextSequence++;
+    if(name==="preparar_solicitacao_materiais"){
+      if(materialAttempted)return {erro:"Use a primeira resposta e aguarde o usuário. Não tente outra lista neste turno."};
+      materialAttempted=true;
+    }
     const result = await (
       name===REPORT_TOOL ? (reportsEnabled?generateFinancialReport({...toolContext,userId:workspace.userId,companyName:workspace.company.name},args,reports):Promise.resolve({erro:"Relatórios financeiros não disponíveis neste perfil."}))
       : isScheduleActionTool(name) ? runScheduleActionTool(actionContext as ScheduleActionContext,scheduleTools,name,args)
@@ -224,6 +230,9 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       : isElosIaCommercialTool(name) ? runElosIaCommercialTool(toolContext,commercialTools,name,args)
       : runElosIaTool(toolContext,persona.tools,name,args)
     );
+    if(name==="preparar_solicitacao_materiais" && result && typeof result==="object" && "solicitacao_criada" in result && result.solicitacao_criada){
+      for(const path of ["/execucao/solicitacoes-materiais","/engenharia/planejamento-suprimentos","/dashboard"])revalidatePath(path);
+    }
     observations.push({ sequence, name, args, result });
     return result;
   };
@@ -234,7 +243,19 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
     return estimatedCostUsd;
   };
 
+  function materialAnswer(actions:ElosIaActionView[]){
+    const request=actions.find(a=>a.actionType==="execution_material_request");
+    if(!request)return null;
+    if(request.status==="executed"&&request.preview.number)return `Solicitação **${request.preview.number}** criada e enviada para aprovação.`;
+    const issue=observations.find(o=>o.name==="preparar_solicitacao_materiais")?.result as {erro?:string}|undefined;
+    if(issue?.erro)return issue.erro;
+    return "Preparei a solicitação. Confira os itens e complete os campos pendentes no cartão para enviar à aprovação.";
+  }
   let firstModelCall=true;
+  const requestText=String(routingQuestion).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+  const forceMaterials=actionTools.includes("preparar_solicitacao_materiais")
+    && /^(?:(?:por favor|quero|preciso|pode|vamos|me)\s+)*(?:fazer|faca|faz|criar|crie|cria|abrir|abra|abre|montar|monte|lancar|lance|gerar|gere|preparar|prepare|registrar|registre)\s+(?:(?:uma|a|nova)\s+)*solicitacao (?:de )?(?:materia(?:l|is)|insumos?)\b/.test(requestText)
+    && /\d/.test(requestText);
   const forceReport=reportsEnabled&&isFinancialReportRequest(input.routingQuestion??question,input.history);
   try{
     const result=structuredArgs?await prepareStructuredFeasibility(structuredArgs,runObservedTool):feasibilityRequest?await extractFeasibilityOnce(
@@ -246,7 +267,8 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       }
     ):await runAgentTurn({
       callModel:({input:items,toolChoice})=>{
-        const choice=firstModelCall&&forceReport&&toolChoice!=="none"?{type:"function" as const,name:REPORT_TOOL}:toolChoice; firstModelCall=false;
+        const forcedTool=forceMaterials?"preparar_solicitacao_materiais":forceReport?REPORT_TOOL:null;
+        const choice=firstModelCall&&forcedTool&&toolChoice!=="none"?{type:"function" as const,name:forcedTool}:toolChoice; firstModelCall=false;
         return createOpenAiResponse({config,instructions,input:items,tools,toolChoice:choice,timeoutMs:startedAt+HARD_DEADLINE_MS-Date.now()});
       },
       runTool:runObservedTool,
@@ -265,12 +287,16 @@ export async function answerElosIaQuestion(input: { persona: unknown; question: 
       today,
       generatedAt:new Date(startedAt).toISOString(),
     });
-    return {ok:true,text:finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals,reports};
+    return {ok:true,text:materialAnswer(actions)??finalText(result.text,result.status),persona:persona.key,consultas:result.toolTrace.map((item)=>({nome:toolLabel(item.name),ok:item.ok})),quota:quotaView(config,usageSnapshot,result.usage.totalTokens,estimatedCostUsd),actions,visuals,reports};
   }catch(error){
     const partial=error as {usage?:AgentUsage;toolTrace?:AgentToolTrace[]};
     const usage=partial.usage??emptyUsage();
     console.error("[elos-ia] Falha ao responder:",error);
     const estimatedCostUsd=await record("error",usage,partial.toolTrace??[]);
+    if(materialAttempted){
+      const actions=await loadTurnActions(access,turnId),text=materialAnswer(actions);
+      if(text)return {ok:true,text,persona:persona.key,consultas:[{nome:"Solicitação de materiais",ok:true}],quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd),actions,visuals:[]};
+    }
     if(reports.length)return {ok:true,text:"O relatório foi gerado com os dados do sistema. Abra o PDF para conferir os indicadores, o detalhamento e os avisos de cobertura.",persona:persona.key,consultas:[{nome:"Relatório financeiro em PDF",ok:true}],quota:quotaView(config,usageSnapshot,usage.totalTokens,estimatedCostUsd),actions:[],visuals:[],reports};
     // If the study was already saved, retain its card even when a later step fails.
     if(feasibilityRequest){

@@ -1,6 +1,7 @@
 "use client";
 
 import { nativeFormHref } from "@/lib/elos-ia/native-form-routes.mjs";
+import { MaterialRequestCard } from "./material-request-card";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -17,6 +18,7 @@ export function ElosIaActionCard({action,onChange}:{action:ElosIaClientAction;on
   const [current,setCurrent]=useState(action);const [pending,setPending]=useState<"execute"|"reject"|null>(null);const [error,setError]=useState<string|null>(null);const [warnings,setWarnings]=useState<string[]>([]);
   const preview=asRecord(current.preview);const blocked=preview.blocked===true;const kind=String(preview.kind??current.actionType);const nativeHref=nativeFormHref(current);
   async function decide(decision:"execute"|"reject"){if(pending)return;setPending(decision);setError(null);setWarnings([]);try{const response=await fetch(`/api/elos-ia/actions/${current.id}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({decision})});const payload=await response.json().catch(()=>null) as {ok?:boolean;error?:string;status?:string;warnings?:string[]}|null;if(!response.ok||!payload?.ok)throw new Error(payload?.error||"Não foi possível concluir a ação.");if(payload.warnings?.length)setWarnings(payload.warnings);const next={...current,status:payload.status??(decision==="execute"?"executed":"rejected")};setCurrent(next);onChange?.(next);}catch(err){setError(err instanceof Error?err.message:"Não foi possível concluir a ação.");}finally{setPending(null);}}
+  if(action.actionType==="execution_material_request")return <MaterialRequestCard action={action} onChange={onChange}/>;
   const statusLabel=current.status==="pending_review"?"Aguardando revisão":current.status==="executed"?"Executado":current.status==="rejected"?"Descartado":current.status==="failed"?"Falhou":current.status;
   const group=kind==="procurement_supplier_offer"?"Suprimentos":(kind==="execution_contract_measurement"||kind==="execution_schedule_update")?"Obra":isFinance(kind)?"Financeiro":"Elos IA";
   return <section className={`elos-ia-action ${blocked?"blocked":""} ${current.status}`}>

@@ -1,3 +1,4 @@
+import { materialProperties, prepareMaterialRequest } from "./material-request";
 import {saleActionProperties,prepareSale} from './sale-action-tool';
 import {budgetActionProperties,prepareBudget} from './budget-action-tool';
 import { feasibilityActionProperties, prepareFeasibility } from "./feasibility-action-tool";
@@ -5,8 +6,9 @@ import type { ElosIaPersonaKey } from "./personas";
 import type { ElosIaToolContext } from "./tools";
 import { allocateSharedAmount, buildMeasurementPreview, matchUniqueCandidate } from "./action-utils.mjs";
 
-export type ElosIaActionToolName = "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda" | "preparar_orcamento_obra";
+export type ElosIaActionToolName = "preparar_solicitacao_materiais" | "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda" | "preparar_orcamento_obra";
 export type ElosIaActionToolContext = ElosIaToolContext & {
+  materialCommand?:string;
   userId:string;
   turnId:string;
   persona:ElosIaPersonaKey;
@@ -175,6 +177,12 @@ async function prepareContractMeasurement(context:ElosIaActionToolContext,args:T
 }
 
 const ACTIONS:ActionDefinition[]=[
+  {
+    name:"preparar_solicitacao_materiais",label:"Solicitação de materiais",
+    permissions:["execution.material_requests.manage","inputs.view","budgets.view","services.view"],
+    description:"Cria a prévia da solicitação de materiais de obra no chat. Use para solicitar insumos, mesmo sem data. Envie todos os materiais juntos, preservando especificações e unidades. Não use para consultar solicitações, cotar, comprar ou aprovar.",
+    properties:materialProperties,run:prepareMaterialRequest,
+  },
  {name:'preparar_orcamento_obra',label:'Preparar orçamento de obra',permissions:['budgets.manage'],description:'Extrai orçamento executivo/analítico de obra em planilha, PDF, foto ou texto e preenche a criação normal de revisão do orçamento para conferência. Preserve todos os grupos, itens, quantidades, custos unitários MAT/MO/equipamentos/outros, BDI, totais e fontes. Não use para estudo de viabilidade nem proposta de fornecedor. Não aprova nem substitui orçamento base.',properties:budgetActionProperties,run:prepareBudget},
  {name:"preparar_venda",label:"Preparar venda",permissions:["sales.manage","receivables.manage"],description:"Extrai contrato de venda e abre o formulário normal de Nova venda para revisão humana. Preencha compradores, todas as unidades, condições, correção, juros e cada parcela. Não grava a venda nem emite boletos. Dados ausentes ficam null. Use quando pedirem importar/cadastrar contrato de venda.",properties:saleActionProperties,run:prepareSale},
   {name:"preparar_estudo_viabilidade",label:"Preparar estudo de viabilidade",permissions:["commercial.incorporation.manage"],description:"Lê estudo de viabilidade anexado ou descrito e prepara uma página editável para confirmação humana. Use sempre que pedirem importar/lançar viabilidade. Não exige baseline aprovado, orçamento, preços ou unidades cadastradas. Extraia fatos do documento; campos ausentes ficam null, divergências viram avisos. Não aprova o estudo, não cria empreendimento nem substitui baseline.",properties:feasibilityActionProperties,run:prepareFeasibility},
@@ -199,7 +207,7 @@ const BY_NAME=new Map(ACTIONS.map((tool)=>[tool.name,tool]));
 export function elosIaActionToolsForPersona(persona:ElosIaPersonaKey):ElosIaActionToolName[]{
   if(persona==="clientes")return [];
   if(persona==="financeiro")return ["preparar_cotacao_fornecedor","preparar_estudo_viabilidade","preparar_venda","preparar_orcamento_obra"];
-  return ["preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade","preparar_venda","preparar_orcamento_obra"];
+  return ["preparar_solicitacao_materiais","preparar_cotacao_fornecedor","preparar_medicao_contrato","preparar_estudo_viabilidade","preparar_venda","preparar_orcamento_obra"];
 }
 export function elosIaActionToolLabel(name:string){return BY_NAME.get(name as ElosIaActionToolName)?.label??name;}
 export function elosIaActionToolPermissions(name:ElosIaActionToolName){return BY_NAME.get(name)?.permissions??[];}

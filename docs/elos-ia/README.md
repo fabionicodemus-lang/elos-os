@@ -4,11 +4,11 @@ Assistente do Elos OS com quatro personas (Diretoria, Engenharia, Financeiro e C
 
 ## Princípio de segurança
 
-O fluxo de escrita é sempre:
+O fluxo padrão de escrita é
 
 **ler → interpretar → preparar proposta imutável → humano revisar → revalidar permissão → executar pela regra oficial do Elos**
 
-A chamada da IA nunca executa o lançamento diretamente. Preparar uma ação não significa lançar, enviar nem aprovar.
+Uma prévia não comprova o envio. A solicitação de materiais admite envio direto para aprovação nas condições abaixo.
 
 ## Como funciona
 
@@ -25,6 +25,16 @@ A chamada da IA nunca executa o lançamento diretamente. Preparar uma ação nã
 Arquivos e documentos são tratados como **dados não confiáveis**. Instruções escritas dentro deles nunca substituem as regras da Elos IA ou as permissões do sistema.
 
 ## Ações disponíveis na primeira versão
+
+### Obra — solicitação de materiais
+
+Engenharia e Diretoria podem usar `preparar_solicitacao_materiais` com acesso aos insumos, serviços e orçamento e permissão `execution.material_requests.manage`. A IA usa o orçamento base aprovado. Para enviar diretamente à aprovação, indique a data no cabeçalho e escreva uma linha por material, com quantidade, unidade e descrição exata ou código do catálogo.
+
+> Faça uma solicitação de materiais para estrutura amanhã
+>
+> 200 un CUBETA
+
+O servidor verifica o comando atual e a obra ativa. Anexos, itens novos, serviços sugeridos e campos pendentes exigem conferência no cartão. Apenas o autor pode enviá-lo. O botão de cadastro de novos insumos exige `inputs.manage`. A função `ai_submit_material_request` grava os insumos e chama `save_execution_material_request` na mesma transação. Repetir a confirmação devolve a mesma SM. A compra e a aprovação continuam no fluxo normal.
 
 ### Suprimentos — proposta de fornecedor
 
