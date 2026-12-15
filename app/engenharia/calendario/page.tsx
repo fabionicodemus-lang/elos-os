@@ -1,3 +1,4 @@
+import { calendarMode } from "../cronograma/schedule-calendar";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -20,6 +21,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     ? true
     : (await supabase.rpc("has_company_permission", { target_company_id: companyId, target_permission: "schedule.manage" })).data === true;
   const rows = (rowsResult.data ?? []) as CalendarRow[];
+  const mode = calendarMode(rowsResult.error, rows.length);
   const nonWorking = rows.filter((item) => item.exception_type === "non_working").length;
   const working = rows.filter((item) => item.exception_type === "working").length;
 
@@ -29,9 +31,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       actions={<><Link prefetch={false} className="elos-button" href="/engenharia/preobra">Painel Pré-Obra</Link><Link prefetch={false} className="elos-button" href="/engenharia/cronograma">Cronograma</Link></>}>
       {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
       {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
-      {rowsResult.error ? <div className="auth-message error workspace-message">O calendário exige a migration do pacote Pré-Obra 9.5.</div> : null}
+      {mode === "weekly" && <div className="pre95-empty">O cronograma segue a jornada semanal de cada revisão. O cadastro de feriados e recessos ainda não está disponível.</div>}
+      {mode === "unavailable" && <div className="auth-message error workspace-message">Não foi possível consultar o calendário da obra. Recarregue a página antes de editar.</div>}
       {!projectId ? <div className="pre95-empty">Selecione uma obra.</div> : null}
-      {projectId ? <>
+      {projectId && mode === "exceptions" ? <>
         <section className="pre95-summary">
           <article><span>Ano</span><strong>{year}</strong><small>calendário ativo</small></article>
           <article><span>Não trabalhados</span><strong>{nonWorking}</strong><small>feriados e recessos</small></article>

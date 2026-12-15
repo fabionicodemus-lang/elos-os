@@ -2,6 +2,7 @@
 
 import { serviceVisual } from "./schedule-visual";
 import Link from "next/link";
+import type { CalendarMode } from "./schedule-calendar";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { ConfirmSubmitButton } from "@/components/confirm-submit-button";
@@ -161,7 +162,7 @@ function TeamView({ activities, services, timeline }: {
 }
 
 export function SchedulePrevisionWorkbench({
-  today, version, canMove, canCreate, exceptions, initialService,
+  today, version, canMove, canCreate, exceptions, initialService, calendarMode, incomplete,
   projectName,
   baselines,
   selectedBaseline,
@@ -173,6 +174,7 @@ export function SchedulePrevisionWorkbench({
   canManage,
   defaultStartDate = null,
 }: {
+  calendarMode: CalendarMode; incomplete: boolean;
   canCreate: boolean; today: string; version: string; canMove: boolean; exceptions: CalendarException[]; initialService: string;
   projectName: string;
   baselines: ScheduleWorkbenchBaseline[];
@@ -271,12 +273,14 @@ export function SchedulePrevisionWorkbench({
               <ConfirmSubmitButton label="Aprovar atividades" confirmLabel="Confirmar aprovação" title="Clique novamente para aprovar as atividades." />
             </form>}
             <Link prefetch={false} href="/engenharia/levantamento">Cadastrar pavimentos</Link>
-            <button type="button" onClick={exportHtml}>Exportar base HTML</button>
-            <button type="button" onClick={() => downloadJson(`cronograma-${base.code}.json`, {
-              baseline: base, activities: activities.map(a => ({ ...a, planned_start: a.baseStart ?? a.planned_start,
-                planned_finish: a.baseFinish ?? a.planned_finish, duration_days: a.baseDuration ?? a.duration_days })),
-              dependencies, locations, services,
-            })}>Exportar base JSON</button>
+            {!incomplete && <>
+              <button type="button" onClick={exportHtml}>Exportar base HTML</button>
+              <button type="button" onClick={() => downloadJson(`cronograma-${base.code}.json`, {
+                baseline: base, activities: activities.map(a => ({ ...a, planned_start: a.baseStart ?? a.planned_start,
+                  planned_finish: a.baseFinish ?? a.planned_finish, duration_days: a.baseDuration ?? a.duration_days })),
+                dependencies, locations, services,
+              })}>Exportar base JSON</button>
+            </>}
             {(tab === "gantt" || tab === "lob") && <button type="button" onClick={() => {
               document.body.classList.add("printing-prevision-gantt");
               window.print();
@@ -298,24 +302,28 @@ export function SchedulePrevisionWorkbench({
           </div>
         </div>
         {(tab === "gantt" || tab === "lob") && <ScheduleBoard
-          {...{ base, today, version, canMove, canManage, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
+          {...{ base, today, version, canMove, canManage, calendarMode, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
           balance={tab === "lob"} pickMonth={value => { setMonth(value); setTab("finance"); }} />}
         {tab === "teams" && <TeamView activities={activities} services={services} timeline={timeline} />}
         {tab === "finance" && <FinanceView month={month} baseline={base.id} activities={activities} openService={viewService} />}
         {tab === "calendar" && <section className="prevision-panel-page">
           <div className="prevision-card prevision-span-12">
             <h2>Calendário da obra</h2>
-            <p className="prevision-note">De segunda a {base.work_on_saturday ? "sábado" : "sexta"}. As exceções abaixo têm prioridade.</p>
-            <Link prefetch={false} className="elos-button" href="/engenharia/calendario">Abrir calendário da obra</Link>
-            {exceptions.length ? <table className="prevision-table"><thead><tr><th>Data</th><th>Descrição</th><th>Jornada</th></tr></thead>
-              <tbody>{exceptions.map(row => <tr key={row.exception_date}><td>{dateBR(row.exception_date)}</td><td>{row.name}</td>
-                <td>{row.exception_type === "working" ? "Trabalho excepcional" : "Não trabalhado"}</td></tr>)}</tbody></table>
-              : <p>Sem exceções cadastradas.</p>}
+            <p className="prevision-note">De segunda a {base.work_on_saturday ? "sábado" : "sexta"}.</p>
+            {calendarMode === "unavailable" ? <p>Não foi possível consultar as exceções. Recarregue a página antes de editar.</p>
+              : calendarMode === "weekly" ? <p>O cronograma usa a jornada semanal desta revisão. Feriados e recessos não são descontados automaticamente.</p>
+              : <>
+              <Link prefetch={false} className="elos-button" href="/engenharia/calendario">Abrir calendário da obra</Link>
+              {exceptions.length ? <table className="prevision-table"><thead><tr><th>Data</th><th>Descrição</th><th>Jornada</th></tr></thead>
+                <tbody>{exceptions.map(row => <tr key={row.exception_date}><td>{dateBR(row.exception_date)}</td><td>{row.name}</td>
+                  <td>{row.exception_type === "working" ? "Trabalho excepcional" : "Não trabalhado"}</td></tr>)}</tbody></table>
+                : <p>Sem exceções cadastradas.</p>}
+            </>}
           </div>
         </section>}
       </> : <div className="prevision-empty-state"><strong>Nenhuma linha de base cadastrada.</strong>
         <span>Crie a primeira linha de base para iniciar o planejamento.</span>
-        {canManage && <ScheduleBaselineCreateDialog budgets={budgets} defaultStartDate={defaultStartDate} />}
+        {canCreate && <ScheduleBaselineCreateDialog budgets={budgets} defaultStartDate={defaultStartDate} />}
       </div>}
     </section>
   );

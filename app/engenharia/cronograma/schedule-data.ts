@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { fetchAllRows } from "@/lib/supabase-pagination";
+import { calendarMode } from "./schedule-calendar";
 import { workdayCount, type CalendarException } from "./schedule-cascade.mjs";
 import type { ScheduleWorkbenchActivity, ScheduleWorkbenchDependency } from "./schedule-workbench";
 
@@ -47,14 +48,21 @@ export async function loadScheduleData(db: Database, company: string, project: s
       return { data, error };
     }) : { data: [], error: null },
   ]);
+  const mode = calendarMode(calendar.error, calendar.data.length);
+  const exceptions = mode === "exceptions" ? calendar.data : [];
+  const failure = tasks.error ? "atividades" : history.error ? "medições"
+    : links.error ? "dependências" : mode === "unavailable" ? "calendário" : null;
+  const error = tasks.error || history.error || links.error || (mode === "unavailable" ? calendar.error : null);
+  if (failure) console.error("[cronograma] Falha de leitura", failure, error?.code ?? "conexão");
+
   const latest = new Map<string, Measurement>();
   const blocked = new Set<string>();
-  for (const row of history.data) {
+  for (const row of history.error ? [] : history.data) {
     if (row.measurement_date > today || row.voided_at) {
       if (row.measurement_date === today || (!row.voided_at && row.measurement_date > today)) blocked.add(row.activity_id);
     } else latest.set(row.activity_id, row);
   }
-  const activities = tasks.data.map((a): ScheduleWorkbenchActivity => {
+  const activities = (tasks.error || history.error ? [] : tasks.data).map((a): ScheduleWorkbenchActivity => {
     const m = latest.get(a.id);
     const locked = blocked.has(a.id) ? "Há medição futura ou anulada hoje. Confira o histórico em Execução."
       : m && (Number(m.progress_percent) >= 100 || m.actual_finish) ? "Atividade concluída." : null;
@@ -64,15 +72,15 @@ export async function loadScheduleData(db: Database, company: string, project: s
       ...a, locked, progress: Number(m.progress_percent), measuredToday: m.measurement_date === today,
       baseStart: a.planned_start, baseFinish: a.planned_finish, baseDuration: a.duration_days,
       planned_start: start, planned_finish: finish,
-      duration_days: workdayCount(start, finish, base.work_on_saturday, calendar.data),
+      duration_days: workdayCount(start, finish, base.work_on_saturday, exceptions),
     };
   });
   const version = createHash("sha256").update(JSON.stringify([
     company, project, base.id, base.status, base.work_on_saturday, today,
-    tasks.data, links.data, calendar.data, history.data.map(m => [m.id, m.updated_at, m.voided_at]),
+    tasks.data, links.data, mode, exceptions, history.data.map(m => [m.id, m.updated_at, m.voided_at]),
   ])).digest("hex");
   return {
-    activities, dependencies: links.data, exceptions: calendar.data, latest, version,
-    error: tasks.error || links.error || calendar.error || history.error,
+    activities, dependencies: links.error ? [] : links.data, exceptions, calendarMode: mode, latest, version,
+    error, failure,
   };
 }
