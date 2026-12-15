@@ -3,6 +3,7 @@ import { loadTitlePaymentHistory } from "@/lib/finance/payment-history";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { assignActivityCosts } from "@/app/engenharia/curvas/curve-calculations.mjs";
 import { buildUnifiedForecast, type UnifiedForecastResult } from "./engine.mjs";
+import { contractRemainder, manualContractForTitle } from "./contract-balances";
 import { buildPurchaseOrderCommitments } from "./purchase-orders.mjs";
 
 const BUDGET_WITHOUT_SERVICE_ID = "__budget_without_service__";
@@ -84,6 +85,7 @@ type ProgressMeasurement = {
 
 type Contract = {
   id: string;
+  supplier_id: string | null;
   status: string;
   payment_days: number;
   end_date: string;
@@ -134,6 +136,9 @@ type Payable = {
 
 type ManualInvoice = {
   id: string;
+  status: string;
+  supplier_id: string | null;
+  measurement_id: string | null;
   document_type: string | null;
   contract_id: string | null;
 };
@@ -467,7 +472,7 @@ export async function loadProjectForecast({
     fetchAllRows<Contract>(async (from, to) => {
       const { data, error } = await supabase
         .from("execution_service_contracts")
-        .select("id, status, payment_days, end_date")
+        .select("id, supplier_id, status, payment_days, end_date")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
         .in("status", ["active", "suspended", "finished"])
@@ -543,7 +548,7 @@ export async function loadProjectForecast({
     fetchAllRows<ManualInvoice>(async (from, to) => {
       const { data, error } = await supabase
         .from("finance_manual_invoices")
-        .select("id, document_type, contract_id")
+        .select("id, document_type, status, supplier_id, contract_id, measurement_id")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
         .order("id")
@@ -691,6 +696,20 @@ export async function loadProjectForecast({
     itemsByMeasurement.set(item.measurement_id, rows);
   }
 
+  const amendmentsByContractItem = new Map<string, number>();
+  for (const amendment of amendmentItemsResult.data) {
+    const key = `${amendment.contract_id}:${amendment.contract_item_id}`;
+    amendmentsByContractItem.set(key, number(amendmentsByContractItem.get(key)) + number(amendment.value_change));
+  }
+  const contractValueByContractService = new Map<string, number>();
+  for (const item of contractItemsResult.data) {
+    const key = `${item.contract_id}:${item.service_id}`;
+    const value = number(item.total_value) + number(amendmentsByContractItem.get(`${item.contract_id}:${item.id}`));
+    contractValueByContractService.set(key, number(contractValueByContractService.get(key)) + value);
+  }
+
+  const contractsById = new Map(contractsResult.data.map((contract) => [contract.id, contract]));
+  const measurementsById = new Map(contractMeasurements.map(m => [m.id, m]));
   const manualInvoiceById = new Map(manualInvoicesResult.data.map((invoice) => [invoice.id, invoice]));
   const payableKind = (payable: Payable, measurement: ContractMeasurement | null): SourceKind => {
     if (measurement) return "contract";
@@ -712,13 +731,28 @@ export async function loadProjectForecast({
   }
   const actualPayments: AllocatedFinancialSource[] = [];
   const openPayables: AllocatedFinancialSource[] = [];
+  const contractPayables = new Set<string>();
   for (const payable of payablesResult.data) {
     const measurement = measurementFromPayable(payable, measurementByPayableId, measurementBySourceId);
-    const kind = payableKind(payable, measurement);
+    // A medição direta prevalece sobre o vínculo indireto pela nota. Nos
+    // dois caminhos o histórico do título continua sendo a única fonte de caixa.
+    const invoiceContract = measurement ? null : manualContractForTitle(
+      payable, manualInvoiceById, measurementsById, contractsById,
+    );
+    if (measurement) contractPayables.add(payable.id);
+    const kind = invoiceContract ? "contract" : payableKind(payable, measurement);
     const timeline = titleFinancialTimeline(payable,paymentHistory.get(`payable:${payable.id}`) ?? []);
     if (!timeline.history_complete || !timeline.history_dates_complete) errors.push(`Histórico por data pendente no título ${payable.id}.`);
     for (const event of timeline.entries) {
       const allocated = allocatePayable(payable,event.amount,measurement,itemsByMeasurement,allocationsByPayable,developmentServiceIds);
+      if (invoiceContract) {
+        for (const part of allocated) {
+          if (part.serviceId && contractValueByContractService.has(`${invoiceContract}:${part.serviceId}`)) {
+            part.contractId = invoiceContract;
+            contractPayables.add(payable.id);
+          }
+        }
+      }
       if (event.situation === "realized") actualPayments.push(...allocated.map(source => ({...source,kind,id:`${source.id}:${event.id}`,paidAt:event.date})));
       else openPayables.push(...allocated.map(source => ({...source,kind,dueDate:event.date})));
     }
@@ -734,19 +768,6 @@ export async function loadProjectForecast({
 
   const actualByContractService = sumByContractService(actualPayments);
   const openByContractService = sumByContractService(openPayables);
-  const amendmentsByContractItem = new Map<string, number>();
-  for (const amendment of amendmentItemsResult.data) {
-    const key = `${amendment.contract_id}:${amendment.contract_item_id}`;
-    amendmentsByContractItem.set(key, number(amendmentsByContractItem.get(key)) + number(amendment.value_change));
-  }
-  const contractValueByContractService = new Map<string, number>();
-  for (const item of contractItemsResult.data) {
-    const key = `${item.contract_id}:${item.service_id}`;
-    const value = number(item.total_value) + number(amendmentsByContractItem.get(`${item.contract_id}:${item.id}`));
-    contractValueByContractService.set(key, number(contractValueByContractService.get(key)) + value);
-  }
-
-  const contractsById = new Map(contractsResult.data.map((contract) => [contract.id, contract]));
   const commitments: Array<{ id: string; kind: "contract" | "purchase_order"; serviceId: string | null; amount: number; paymentDays?: number; dueDate?: string; fallbackDate?: string }> = [];
   for (const [key, contractValue] of contractValueByContractService.entries()) {
     const separator = key.indexOf(":");
@@ -757,8 +778,7 @@ export async function loadProjectForecast({
     const approvedGross = number(approvedGrossByContractService.get(key));
     const actual = number(actualByContractService.get(key));
     const open = number(openByContractService.get(key));
-    const unbilled = Math.max(0, contractValue - approvedGross);
-    const approvedResidual = Math.max(0, approvedGross - actual - open);
+    const { unbilled, approvedResidual } = contractRemainder(contractValue, approvedGross, actual, open);
     if (unbilled > 0) {
       commitments.push({
         id: `${contractId}:${serviceId}:unbilled`,
@@ -808,7 +828,7 @@ export async function loadProjectForecast({
       .filter((invoice) => !["cancelled", "rejected"].includes(invoice.status))
       .map((invoice) => ({ orderId: invoice.order_id, amount: number(invoice.invoice_total) })),
     supplierPayables: payablesResult.data
-      .filter((payable) => payable.supplier_id && payable.status !== "cancelled" && !measurementFromPayable(payable, measurementByPayableId, measurementBySourceId))
+      .filter((payable) => payable.supplier_id && payable.status !== "cancelled" && !contractPayables.has(payable.id))
       .map((payable) => ({ supplierId: payable.supplier_id!, createdAt: payable.created_at, amount: number(payable.adjusted_amount) || number(payable.amount) })),
     excludedServiceIds: developmentServiceIds,
     asOfDate,
