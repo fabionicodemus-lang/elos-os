@@ -1,0 +1,37 @@
+.sf-panel.forecast-monthly-panel {
+  min-width:0; max-width:100%; padding:18px; border:1px solid #e5eae8; background:white;
+  border-radius:15px; color:#16211f; font-variant-numeric:tabular-nums;
+}
+.sf-panel header,.sf-fields,.sf-legend { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.sf-panel header { justify-content:space-between; margin-bottom:12px }
+.sf-panel header > div:first-child > span { color:#00615c; text-transform:uppercase; font-size:10px; font-weight:700; letter-spacing:.07em }
+.sf-panel h2,.sf-panel h3 { font:600 18px/1.35 var(--font-space-grotesk), sans-serif; margin:2px 0 }
+.sf-panel h3 { font-size:16px }
+.sf-legend span { display:flex; align-items:center; gap:5px; color:#4b625f; font-size:12px }
+.sf-legend span::before { content:""; width:9px; height:9px; border-radius:3px }
+.sf-track { display:flex; position:relative; overflow-x:auto; padding-bottom:7px; gap:4px; scrollbar-color:#bacdca #f5f7f6 }
+.sf-track button {
+  appearance:none; display:grid; flex:1 0 68px; gap:4px; justify-items:center; min-width:0;
+  padding:7px 3px; border-radius:9px; border:1px solid transparent; color:#465957;
+  font-size:11px; cursor:pointer; background:#fff;
+}
+.sf-track button:hover { background:#f3f8f7 }
+.sf-track button[aria-pressed=true] { background:#e9f7f5; border-color:#008780; color:#00615c }
+.sf-track button > span { display:flex; flex-direction:column-reverse; width:25px; height:120px; overflow:hidden; border-radius:4px; background:#f1f4f3 }
+.sf-track i:first-child,.sf-legend span:first-child::before { background:#135852 }
+.sf-track i:nth-child(2),.sf-legend span:nth-child(2)::before { background:#12a89b }
+.sf-track i:last-child,.sf-legend span:last-child::before { background:#eab55c }
+.sf-values { margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); gap:10px; padding:14px; border-radius:11px; background:#f4f8f7 }
+.sf-values span { display:block; font-size:12px; color:#4c6864 }
+.sf-values strong { font-size:15px }
+.sf-values div:first-child strong { color:#00615c }
+.sf-panel p { color:#546e6b; font-size:12px; margin:8px 0 16px }
+.sf-panel .sf-services { overflow:auto; max-height:360px }
+.sf-fields input,.sf-fields select { min-width:0; max-width:100%; border-radius:9px; padding:7px 10px; background:#fff; border:1px solid #dbe5e2; font-size:12px }
+.sf-services table.registry-table { width:100%; min-width:730px; border-collapse:collapse }
+.sf-services .registry-table :is(th,td) { text-align:right; white-space:nowrap; font-size:12px; padding:10px; border-bottom:1px solid #edf1f0 }
+.sf-services .registry-table th { position:sticky; top:0; background:#f5f8f7; font-size:10px; z-index:1 }
+.sf-services .registry-table :is(th,td):nth-child(-n+2) { text-align:left; white-space:normal }
+.sf-services .registry-table td:first-child { min-width:190px }
+.sf-services .registry-table td:first-child :is(button,a,small) { display:block; border:0; padding:0; margin-top:4px; color:#006d66; background:none; font-weight:600; font-size:11px; text-align:left; cursor:pointer }
+.sf-services .registry-table td:first-child small { color:#906117; cursor:default }

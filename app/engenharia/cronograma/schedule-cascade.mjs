@@ -14,33 +14,36 @@ function toIso(date) {
   return date.toISOString().slice(0, 10);
 }
 
-function isWorkday(date, saturday) {
-  const day = date.getUTCDay();
-  return day !== 0 && (saturday || day !== 6);
+// As exceções da obra prevalecem sobre a semana padrão, inclusive no domingo.
+function workCalendar(saturday, exceptions = []) {
+  const days = new Map(exceptions.map(row => [row.exception_date, row.exception_type === "working"]));
+  return date => days.get(toIso(date)) ?? (date.getUTCDay() !== 0 && (saturday || date.getUTCDay() !== 6));
 }
 
-function normalizeStart(date, saturday) {
+function shiftWorkdays(date, n, working) {
   const current = new Date(date);
-  while (!isWorkday(current, saturday)) current.setUTCDate(current.getUTCDate() + 1);
-  return current;
-}
-
-// Move n dias úteis a partir de uma data (para frente se n>0, para trás se n<0).
-// n = 0 devolve a própria data normalizada para o próximo dia útil.
-function shiftWorkdays(date, n, saturday) {
-  const current = normalizeStart(date, saturday);
   const step = n >= 0 ? 1 : -1;
+  while (!working(current)) current.setUTCDate(current.getUTCDate() + step);
   let remaining = Math.abs(Math.trunc(n));
   while (remaining > 0) {
     current.setUTCDate(current.getUTCDate() + step);
-    if (isWorkday(current, saturday)) remaining -= 1;
+    if (working(current)) remaining -= 1;
   }
   return current;
 }
 
-// Fim inclusivo de uma atividade que começa em `start` e dura `duration` dias úteis.
-export function finishFromStart(start, duration, saturday) {
-  return shiftWorkdays(start, Math.max(1, Math.trunc(duration)) - 1, saturday);
+export function finishFromStart(start, duration, saturday, exceptions) {
+  return shiftWorkdays(start, Math.max(1, Math.trunc(duration)) - 1, workCalendar(saturday, exceptions));
+}
+
+export function workdayCount(start, finish, saturday, exceptions) {
+  const working = workCalendar(saturday, exceptions);
+  let count = 0;
+  const end = parseDate(finish);
+  for (const day = parseDate(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+    if (working(day)) count++;
+  }
+  return Math.max(1, count);
 }
 
 function maxDate(a, b) {
@@ -48,23 +51,23 @@ function maxDate(a, b) {
 }
 
 // Início mínimo exigido a uma sucessora por uma amarração com sua predecessora.
-function constraintStart(relation, predStart, predFinish, lag, duration, saturday) {
+function constraintStart(relation, predStart, predFinish, lag, duration, working) {
   const safeLag = Math.trunc(Number(lag) || 0);
   const dur = Math.max(1, Math.trunc(duration));
   switch (relation) {
     case "SS": // início-início: sucessora começa após o início da predecessora + defasagem
-      return shiftWorkdays(predStart, safeLag, saturday);
+      return shiftWorkdays(predStart, safeLag, working);
     case "FF": { // término-término: término da sucessora após término da predecessora + defasagem
-      const finish = shiftWorkdays(predFinish, safeLag, saturday);
-      return shiftWorkdays(finish, -(dur - 1), saturday);
+      const finish = shiftWorkdays(predFinish, safeLag, working);
+      return shiftWorkdays(finish, -(dur - 1), working);
     }
     case "SF": { // início-término: término da sucessora após início da predecessora + defasagem
-      const finish = shiftWorkdays(predStart, safeLag, saturday);
-      return shiftWorkdays(finish, -(dur - 1), saturday);
+      const finish = shiftWorkdays(predStart, safeLag, working);
+      return shiftWorkdays(finish, -(dur - 1), working);
     }
     case "FS": // término-início (padrão): sucessora começa no dia útil seguinte ao término + defasagem
     default:
-      return shiftWorkdays(predFinish, safeLag + 1, saturday);
+      return shiftWorkdays(predFinish, safeLag + 1, working);
   }
 }
 
@@ -93,68 +96,77 @@ function topoOrder(nodes, edges) {
   return order;
 }
 
-/**
- * Recalcula o cronograma a partir do movimento de uma atividade.
- * activities: [{ id, planned_start, planned_finish, duration_days }]
- * dependencies: [{ predecessor_id, successor_id, relation_type, lag_days }]
- * Retorna { activities: Map-like array com novas datas, changed: [ids] }.
- */
-export function rescheduleFromMove({ activities, dependencies = [], movedId, newStart, workOnSaturday = false, cascade = true }) {
-  const saturday = Boolean(workOnSaturday);
-  const state = new Map();
-  activities.forEach((activity) => {
-    state.set(activity.id, {
-      id: activity.id,
-      duration: Math.max(1, Math.trunc(Number(activity.duration_days) || 1)),
-      start: parseDate(activity.planned_start),
-      finish: parseDate(activity.planned_finish),
-      originalStart: String(activity.planned_start).slice(0, 10),
-      originalFinish: String(activity.planned_finish).slice(0, 10),
-    });
-  });
+// Espelha o vínculo de datas CER/PPO do banco. Não transfere custo ou medição.
+function linkedPairs(activities) {
+  const codes = new Map(activities.filter(a => a.code).map(a => [a.code, a]));
+  const pairs = new Map();
+  for (const a of activities) {
+    if (!/^(CER|PPO)-/.test(a.code)) continue;
+    const other = codes.get("MO-" + a.code);
+    if (other && other.location_id === a.location_id) {
+      pairs.set(a.id, other.id);
+      pairs.set(other.id, a.id);
+    }
+  }
+  return pairs;
+}
 
+export function rescheduleFromMove({
+  activities, dependencies = [], movedId, newStart, newDuration, workOnSaturday = false,
+  exceptions = [], cascade = true,
+}) {
+  const working = workCalendar(Boolean(workOnSaturday), exceptions);
+  const state = new Map(activities.map(a => [a.id, {
+    start: parseDate(a.planned_start), finish: parseDate(a.planned_finish),
+    duration: Math.max(1, Math.trunc(Number(a.duration_days) || 1)),
+  }]));
   const moved = state.get(movedId);
   if (!moved) return { activities: [], changed: [] };
 
-  const anchorStart = normalizeStart(parseDate(newStart), saturday);
-  moved.start = anchorStart;
-  moved.finish = finishFromStart(anchorStart, moved.duration, saturday);
+  const pairs = linkedPairs(activities);
+  const affected = new Set();
+  function place(id, start, duration) {
+    const next = { start, finish: shiftWorkdays(start, duration - 1, working), duration };
+    state.set(id, next);
+    affected.add(id);
+    const peer = pairs.get(id);
+    if (peer) {
+      state.set(peer, next);
+      affected.add(peer);
+    }
+  }
+  place(movedId, shiftWorkdays(parseDate(newStart), 0, working), newDuration ?? moved.duration);
 
   if (cascade) {
     const nodes = [...state.keys()];
-    const incoming = new Map(nodes.map((id) => [id, []]));
-    dependencies.forEach((dependency) => {
-      if (state.has(dependency.predecessor_id) && state.has(dependency.successor_id)) {
-        incoming.get(dependency.successor_id).push(dependency);
-      }
-    });
-
-    topoOrder(nodes, dependencies).forEach((id) => {
+    const incoming = new Map(nodes.map(id => [id, []]));
+    for (const dep of dependencies) {
+      if (state.has(dep.predecessor_id)) incoming.get(dep.successor_id)?.push(dep);
+    }
+    for (const id of topoOrder(nodes, dependencies)) {
+      if (id === movedId || id === pairs.get(movedId)) continue;
       const node = state.get(id);
-      const deps = incoming.get(id) ?? [];
-      // O piso é a posição atual (âncora para a movida): sucessoras só avançam.
+      const deps = incoming.get(id);
+      // Não recalcular datas históricas de ramos independentes ou sem deslocamento.
+      if (!deps.some(dep => affected.has(dep.predecessor_id))) continue;
       let start = node.start;
-      deps.forEach((dependency) => {
-        const predecessor = state.get(dependency.predecessor_id);
-        if (!predecessor) return;
-        const required = constraintStart(dependency.relation_type, predecessor.start, predecessor.finish, dependency.lag_days, node.duration, saturday);
+      for (const dep of deps) {
+        const pred = state.get(dep.predecessor_id);
+        const required = constraintStart(dep.relation_type, pred.start, pred.finish, dep.lag_days, node.duration, working);
         start = maxDate(start, required);
-      });
-      // A movida permanece exatamente onde o usuário soltou (não é empurrada pelas suas predecessoras).
-      if (id !== movedId) {
-        node.start = normalizeStart(start, saturday);
-        node.finish = finishFromStart(node.start, node.duration, saturday);
       }
-    });
+      if (start > node.start) place(id, start, node.duration);
+    }
   }
 
-  const result = [];
   const changed = [];
-  state.forEach((node) => {
-    const start = toIso(node.start);
-    const finish = toIso(node.finish);
-    result.push({ id: node.id, plannedStart: start, plannedFinish: finish, durationDays: node.duration });
-    if (start !== node.originalStart || finish !== node.originalFinish) changed.push(node.id);
+  const result = activities.map(a => {
+    const node = state.get(a.id);
+    const plannedStart = toIso(node.start);
+    const plannedFinish = toIso(node.finish);
+    if (affected.has(a.id) && (plannedStart !== a.planned_start || plannedFinish !== a.planned_finish ||
+        node.duration !== Number(a.duration_days))) changed.push(a.id);
+    return { id: a.id, plannedStart, plannedFinish, durationDays: node.duration };
   });
   return { activities: result, changed };
 }

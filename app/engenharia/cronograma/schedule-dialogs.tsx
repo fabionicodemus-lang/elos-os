@@ -128,6 +128,9 @@ function ActivityFields({
   dependency?: ScheduleDependencyData | null;
 }) {
   const selectedService = services.find((service) => service.id === activity?.service_id);
+  const automaticDuration = activity
+    ? Math.max(1, Math.ceil(activity.quantity_snapshot / (activity.productivity_per_team_day * activity.team_count)))
+    : null;
   return (
     <div className="budget-modal-body schedule-form-grid">
       <input type="hidden" name="baseline_id" value={baselineId} />
@@ -151,6 +154,10 @@ function ActivityFields({
       <label><span>Unidade</span><input name="unit" defaultValue={activity?.unit_snapshot ?? selectedService?.unit ?? "un"} required /></label>
       <label><span>Produtividade por equipe/dia</span><input name="productivity" inputMode="decimal" defaultValue={activity?.productivity_per_team_day ?? 1} required /></label>
       <label><span>Número de equipes</span><input name="team_count" inputMode="decimal" defaultValue={activity?.team_count ?? 1} required /></label>
+      <label><span>Duração em dias úteis</span>
+        <input name="duration_override" type="number" min="1" max="7300" placeholder="Automática pela produtividade"
+          defaultValue={activity && activity.duration_days !== automaticDuration ? activity.duration_days : ""} />
+      </label>
       <label><span>Início planejado</span><input name="planned_start" type="date" defaultValue={activity?.planned_start ?? new Date().toISOString().slice(0, 10)} required /></label>
       <label><span>Custo planejado</span><input name="planned_cost" inputMode="decimal" defaultValue={activity?.planned_cost ?? 0} /></label>
       <label><span>Situação da atividade</span>
@@ -168,6 +175,7 @@ function ActivityFields({
           </select>
         </label>
       ) : null}
+      {activity && <input type="hidden" name="previous_predecessor" value={dependency?.predecessor_id ?? ""} />}
       <label className="schedule-span-2"><span>Predecessora principal</span>
         <select name="predecessor_id" defaultValue={dependency?.predecessor_id ?? ""}>
           <option value="">Sem predecessora</option>
