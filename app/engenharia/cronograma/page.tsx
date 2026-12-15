@@ -1,3 +1,4 @@
+import { formatTeams, teamPeaks } from "./schedule-teams";
 import { loadScheduleData, scheduleToday } from "./schedule-data";
 import "./schedule-board.css";
 import { AppShell } from "@/components/app-shell";
@@ -7,7 +8,6 @@ import { requireCompanyPermission } from "@/lib/workspace";
 import { updateScheduleBaselineStatus } from "./actions";
 import {
   SchedulePrevisionWorkbench,
-  type ScheduleWorkbenchActivity,
   type ScheduleWorkbenchBaseline,
 } from "./schedule-workbench";
 import type { ScheduleBudgetOption, ScheduleLocationOption, ScheduleServiceOption } from "./schedule-dialogs";
@@ -16,23 +16,6 @@ type Project = { id: string; code: string | null; name: string };
 function parseDate(value: string) { return new Date(`${value.slice(0, 10)}T12:00:00Z`); }
 function dateBR(value?: string | null) { return value ? new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" }).format(parseDate(value)) : "—"; }
 function moneyCompact(value: number) { return Math.abs(value) >= 1_000_000 ? `R$ ${new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 1_000_000)} mi` : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }).format(value); }
-function peakTeams(activities: ScheduleWorkbenchActivity[]) {
-  const events = new Map<number, number>();
-  for (const activity of activities) {
-    const start = parseDate(activity.planned_start).getTime();
-    const end = parseDate(activity.planned_finish).getTime() + 86_400_000;
-    const count = Number(activity.team_count || 1);
-    events.set(start, (events.get(start) || 0) + count);
-    events.set(end, (events.get(end) || 0) - count);
-  }
-  let active = 0, peak = 0;
-  for (const [, delta] of [...events].sort(([a], [b]) => a - b)) {
-    active += delta;
-    peak = Math.max(peak, active);
-  }
-  return peak;
-}
-
 export default async function EngineeringSchedulePage({ searchParams }: {
   searchParams: Promise<{ baseline?: string; service?: string; success?: string; error?: string }>;
 }) {
@@ -89,10 +72,10 @@ export default async function EngineeringSchedulePage({ searchParams }: {
       {!projectId ? <div className="schedule-empty">Selecione uma obra no topo para acessar o cronograma.</div> : null}
 
       {projectId && !blocking ? <section className="preobra-schedule-kpis">
-        <article><span>Atividades</span><strong>{activities.length}</strong><small>{locationsResult.error ? "—" : locations.length} locais · {servicesResult.error ? "—" : services.length} serviços cadastrados</small></article>
+        <article><span>Atividades</span><strong>{activities.length.toLocaleString("pt-BR")}</strong><small>{locationsResult.error ? "—" : locations.length} locais · {servicesResult.error ? "—" : services.length} serviços cadastrados</small></article>
         <article><span>Início</span><strong>{dateBR(selectedBaseline?.start_date)}</strong><small>data-base</small></article>
         <article className={reviewCount ? "preobra-kpi-warn" : ""}><span>Fim atual</span><strong>{dateBR(latestFinish)}</strong><small>{reviewCount} atividades a revisar</small></article>
-        <article><span>Pico de equipes</span><strong>{peakTeams(activities)} equipes</strong><small>simultâneas no planejamento</small></article>
+        <article><span>Pico de equipes</span><strong>{formatTeams(teamPeaks(activities).peak)} equipes</strong><small>simultâneas no planejamento</small></article>
         <article><span>Custo planejado</span><strong>{moneyCompact(plannedCost)}</strong><small>{selectedBudget ? `${selectedBudget.code} · ${selectedBudget.version}` : "linha de base atual"}</small></article>
       </section> : null}
 

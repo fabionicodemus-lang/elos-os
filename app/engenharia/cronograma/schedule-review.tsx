@@ -156,7 +156,13 @@ export function ScheduleReview({ grid, initial, close, saved }: {
         <span>{execution ? `${Number(task.progress ?? 0).toLocaleString("pt-BR")}% executado` : "Linha de base em elaboração"}</span></div>
       <p>{execution ? "Base aprovada" : "Datas salvas"} · {dateBR(task.baseStart ?? task.planned_start)} a {dateBR(task.baseFinish ?? task.planned_finish)}
         {execution && <> · Atual de {dateBR(task.planned_start)} a {dateBR(task.planned_finish)}</>}</p>
-      {!!incoming.length && <p>Predecessoras · {incoming.map(d => `${byId.get(d.predecessor_id)?.code ?? "—"} (${d.relation_type} ${d.lag_days}d)`).join(", ")}</p>}
+      {!!incoming.length && <details>
+        <summary>{incoming.length === 1 ? "1 predecessora" : `${incoming.length} predecessoras`}</summary>
+        {incoming.map(d => {
+          const predecessor = byId.get(d.predecessor_id);
+          return <p key={d.predecessor_id}>{predecessor?.code ?? "—"} · {predecessor?.name ?? "Atividade indisponível"} ({d.relation_type} {d.lag_days}d)</p>;
+        })}
+      </details>}
       {editable && grid.calendarMode === "weekly" && <p>Jornada de segunda a {base.work_on_saturday ? "sábado" : "sexta"}, sem desconto automático de feriados ou recessos.</p>}
       <fieldset disabled={!editable || saving}>
         <label>Início<input type="date" min="2000-01-01" max="2099-12-31" value={move.newStart}

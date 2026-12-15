@@ -1,5 +1,6 @@
 "use client";
 
+import { formatTeams, teamPeaks } from "./schedule-teams";
 import { serviceVisual } from "./schedule-visual";
 import Link from "next/link";
 import type { CalendarMode } from "./schedule-calendar";
@@ -115,33 +116,28 @@ function TeamView({ activities, services, timeline }: {
   timeline: ReturnType<typeof buildTimeline>;
 }) {
   const serviceMap = new Map(services.map((service) => [service.id, service]));
-  const active = activities.filter((activity) => activity.record_status === "active" && activity.service_id);
-  const rows = [...new Set(active.map((activity) => activity.service_id!))].map((serviceId) => {
-    const tasks = active.filter((activity) => activity.service_id === serviceId);
-    const weekly = timeline.weeks.map((week) => {
-      let maximum = 0;
-      for (let offset = 0; offset < 7; offset += 1) {
-        const day = addDays(week, offset);
-        const simultaneous = tasks.filter((task) => parseDate(task.planned_start) <= day && parseDate(task.planned_finish) >= day)
-          .reduce((sum, task) => sum + Number(task.team_count || 1), 0);
-        maximum = Math.max(maximum, simultaneous);
-      }
-      return maximum;
-    });
-    return { serviceId, service: serviceMap.get(serviceId), weekly, peak: Math.max(0, ...weekly) };
-  }).sort((a, b) => (b.peak - a.peak) || (a.service?.code ?? "").localeCompare(b.service?.code ?? ""));
-  const busyTotals = timeline.weeks.map((_, index) => rows.reduce((sum, row) => sum + row.weekly[index], 0));
-  const busyPeak = Math.max(0, ...busyTotals);
-  const busyIndex = Math.max(0, busyTotals.indexOf(busyPeak));
+  const active = activities.filter(activity => activity.record_status === "active");
+  const byService = new Map<string, ScheduleWorkbenchActivity[]>();
+  for (const task of active) {
+    const id = task.service_id ?? "";
+    if (!byService.has(id)) byService.set(id, []);
+    byService.get(id)!.push(task);
+  }
+  const rows = [...byService].map(([serviceId, tasks]) => ({
+    serviceId, service: serviceMap.get(serviceId), ...teamPeaks(tasks, timeline.weeks),
+  })).sort((a, b) => (b.peak - a.peak) || (a.service?.code ?? "").localeCompare(b.service?.code ?? ""));
+  // Os máximos de dois serviços podem ocorrer em dias diferentes da mesma semana.
+  const total = teamPeaks(active, timeline.weeks);
+  const busyIndex = total.peak ? total.weekly.indexOf(total.peak) : -1;
 
   return (
     <div className="prevision-panel-page">
       <div className="prevision-card prevision-span-12">
         <div className="prevision-big-kpis">
-          <div><span>Serviços planejados</span><strong>{rows.length}</strong></div>
-          <div><span>Maior pico de um serviço</span><strong>{Math.max(0, ...rows.map((row) => row.peak))} equipes</strong></div>
+          <div><span>Serviços planejados</span><strong>{rows.filter(row => row.serviceId).length}</strong></div>
+          <div><span>Maior pico de um serviço</span><strong>{formatTeams(Math.max(0, ...rows.filter(row => row.serviceId).map(row => row.peak)))} equipes</strong></div>
           <div><span>Semana mais carregada</span><strong>{timeline.weeks[busyIndex] ? dateBR(timeline.weeks[busyIndex]) : "—"}</strong></div>
-          <div><span>Total de equipes no pico</span><strong>{busyPeak}</strong></div>
+          <div><span>Total de equipes no pico</span><strong>{formatTeams(total.peak)}</strong></div>
         </div>
       </div>
       <div className="prevision-card prevision-span-12">
@@ -149,9 +145,13 @@ function TeamView({ activities, services, timeline }: {
         <div className="prevision-teams-wrap">
           <table>
             <thead><tr><th>Serviço</th>{timeline.weeks.map((week) => <th key={isoDate(week)}>{dateBR(week)}</th>)}</tr></thead>
-            <tbody>{rows.map((row) => (
+            <tbody>
+              <tr><td><strong>Pico simultâneo da obra</strong><span>Maior efetivo no mesmo dia</span></td>
+                {total.weekly.map((value, index) => <td key={index}><strong>{value ? formatTeams(value) : "—"}</strong></td>)}
+              </tr>
+              {rows.map((row) => (
               <tr key={row.serviceId}><td><strong>{serviceVisual(row.service).abbreviation}</strong><span>{row.service?.description ?? "Sem serviço"}</span></td>
-                {row.weekly.map((value, index) => <td key={`${row.serviceId}-${index}`} className={value > 0 ? "active" : ""}>{value || "—"}</td>)}
+                {row.weekly.map((value, index) => <td key={`${row.serviceId}-${index}`} className={value > 0 ? "active" : ""}>{value ? formatTeams(value) : "—"}</td>)}
               </tr>
             ))}</tbody>
           </table>
