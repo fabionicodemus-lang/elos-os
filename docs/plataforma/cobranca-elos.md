@@ -21,22 +21,20 @@ Banco escolhido: **Sicredi**. Em 15/12/2026, o banco confirmou por e-mail a homo
 
 Para remessas, o banco orientou usar `CCCCCMDD.XXX`: código do beneficiário, mês e dia de geração, e extensão única no dia. Usar `O`, `N` e `D` para outubro, novembro e dezembro e evitar extensões do retorno, como `CRT` e `R01`. A confirmação do banco não registra títulos nem habilita um emissor no Elos OS.
 
-A aplicação não registra boletos, não envia mensagens nem consulta pagamentos nesta etapa. A interface identifica expressamente essa limitação. Os campos de estado bancário são reservados à futura integração; não são prova de integração operacional. O conector existente em `lib/collections/bank-sandbox` é apenas de homologação e não foi ativado nem alterado.
+## Operação no painel
 
-## Para concluir a operação bancária
+O titular da plataforma filtra por construtora, confere o endereço e seleciona até 25 cobranças preparadas da mesma página. A emissão simples usa o padrão homologado sem juros, multa, desconto ou protesto. A reserva grava os dados de emissão, números e o arquivo em uma única transação. Baixar novamente recupera o mesmo arquivo. Enviar uma única vez pelo Sicredi. Nunca importar uma remessa como retorno.
 
-1. Para operação por arquivo, implementar geração de remessas e importação idempotente de retornos CNAB 240 para o convênio homologado. Para operação por API, confirmar e habilitar separadamente a Cobrança Online no Sicredi.
-2. Obter cooperativa, posto, código do beneficiário, aplicação de produção / x-api-key e código de acesso por conta. Guardar segredos somente no servidor, separados dos convênios das construtoras.
-3. Completar os endereços dos pagadores e validar CPF/CNPJ antes de registrar.
-4. Implementar e homologar registro, consulta, PDF oficial e baixa, com reserva durável, prevenção de reemissão após timeout e validação de beneficiário, pagador, nosso número, valor e vencimento.
-5. Confirmar canal/remetente de envio da Elos e integrar e-mail/WhatsApp com evidência de envio. Não equiparar abrir o aplicativo a enviar a mensagem.
-6. Implementar consulta de liquidação (incluindo data-movimento), identificação exata, recebimentos parciais, repetição de eventos e estornos. Webhook deve ser autenticado e sua informação conferida por consulta bancária.
-7. Homologar ponta a ponta antes da ativação. Esta entrega não ativa produção bancária.
+O arquivo de retorno T/U de um lote é conferido pela conta, documento do beneficiário, nosso número, seu número, pagador, valor e vencimento. Uma entrada confirmada (02) libera o PDF. A liquidação de valor exato (06 ou 61) registra o recebimento. Rejeições, baixas e liquidações divergentes exigem conferência. Ocorrências sem correspondência são contadas separadamente. O acesso à gravação de dados bancários é exclusivo do servidor após autorização do titular. Sem envio automático de mensagens.
 
-Documentação oficial: https://developers.sicredi.com.br/public/docs/como-obter-acesso-%C3%A0-api-de-cobran%C3%A7a e https://developers.sicredi.com.br/public/docs/webhook-completo.
+## Configuração e limites
+
+Aplique a migração platform_billing_sicredi. O administrador da infraestrutura provisiona a linha única de platform_billing_sicredi com o UUID do fundador em created_by e os dados do convênio homologado em agreement (name, document, cooperative, post, beneficiary, account, digit, todos texto). Confira o último sequencial de arquivo e de título antes do primeiro uso. O byte de geração é 2. O teto é 99.999 números e 999 remessas por dia. Não reutilizar a faixa de teste 91001–91005. Os dados bancários e arquivos ficam fora do repositório.
+
+A API permanece desligada sem a contratação e validação com o Sicredi. Configure ELOS_SICREDI_API_KEY e ELOS_SICREDI_ACCESS_CODE somente no servidor de produção e habilite ELOS_SICREDI_ONLINE=enabled apenas após homologar o fluxo online. A reserva precede o POST e, em caso de dúvida, o operador consulta o mesmo título sem repetir a emissão. A consulta valida o pagador, valor, códigos, data e identificadores. Não há baixa automática por pedido de cancelamento. Validar em produção controlada os campos da consulta V2, a liquidação e o PDF bancário antes de liberar o canal. Não configurar as credenciais no navegador.
+
+Documentação oficial em https://developers.sicredi.com.br/public/docs/como-obter-acesso-%C3%A0-api-de-cobran%C3%A7a e https://www.sicredi.com.br/media/produtos/filer_public/2026/03/12/manual_cnab_240_29.pdf .
 
 ## Validação
 
-`node --experimental-strip-types --test tests/platform/billing*.test.mjs` executa casos de autorização e restrições em PostgreSQL/PGlite: usuário da construtora, outro administrador global, e-mail não confirmado, anônimo, duplicidade, snapshots, cancelamento e tentativa de fabricar recebimento. Os testes de serviços cobrem arredondamento, fim do mês, ano bissexto, entrada personalizada, falhas sem gravação parcial, repetição de requisição, alteração indevida de parcelas e bloqueio de cancelamento após registro bancário.
-
-Executar também lint dos arquivos alterados, TypeScript e build Next.js. A migration é aditiva e não cadastra valores/contratos nem envia cobranças reais.
+Execute `node --experimental-strip-types --test tests/platform/billing*.test.mjs`, ESLint, TypeScript e o build Next.js. Os testes incluem PGlite, acesso restrito, falhas de lote, retorno repetido, dados divergentes, confirmação, rejeição, baixa e geração de PDF com dados fictícios.
