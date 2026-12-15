@@ -46,3 +46,39 @@ export function contractRemainder(
     approvedResidual: Math.max(0, measured - covered) / 100,
   };
 }
+
+// Um documento de previsão cancelado pode voltar como parcelas na importação.
+// O alerta requer a mesma obra (escopo da consulta), fornecedor e documento.
+// Uma correspondência não autoriza cancelar títulos ou removê-los da previsão.
+export type ImportedEstimateReview = {
+  supplierId: string; document: string; count: number; amount: number; start: string; end: string;
+};
+
+export function importedEstimateReview(
+  invoices: Array<{ status: string; supplier_id: string | null; document_number: string | null }>,
+) {
+  const key = (supplier: string, doc: string) => supplier + ":" + doc.trim().toUpperCase();
+  const cancelled = new Set<string>();
+  for (const invoice of invoices) {
+    if (invoice.status === "cancelled" && invoice.supplier_id && invoice.document_number &&
+        /^prev(?:is[aã]o|\.?\s+fin(?:anceira)?)\b/i.test(invoice.document_number.trim())) {
+      cancelled.add(key(invoice.supplier_id, invoice.document_number));
+    }
+  }
+  const groups = new Map<string, ImportedEstimateReview>();
+  return {
+    add(title: { supplier_id: string | null; document: string | null; source_system: string | null; due_date: string }, balance: number) {
+      if (title.source_system !== "elos_import" || !title.supplier_id || !title.document || balance <= 0) return;
+      const id = key(title.supplier_id, title.document);
+      if (!cancelled.has(id)) return;
+      const group = groups.get(id) ?? { supplierId: title.supplier_id, document: title.document, count: 0, amount: 0,
+        start: title.due_date, end: title.due_date };
+      group.count++;
+      group.amount += balance;
+      if (title.due_date < group.start) group.start = title.due_date;
+      if (title.due_date > group.end) group.end = title.due_date;
+      groups.set(id, group);
+    },
+    rows: () => [...groups.values()],
+  };
+}

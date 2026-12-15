@@ -96,6 +96,8 @@ export type ForecastMonth = {
 };
 
 export type ForecastServiceRow = {
+  reviewBalance: number;
+  completedOn: string | null;
   id: string;
   code: string;
   name: string;
@@ -124,6 +126,7 @@ export type UnifiedForecastResult = {
   services: ForecastServiceRow[];
   months: ForecastMonth[];
   totals: {
+    reviewBalance: number;
     budget: number;
     actual: number;
     committedPayable: number;
@@ -160,6 +163,7 @@ export function splitToCommit(input: {
 }): { toBuy: number; toHire: number };
 
 export function buildUnifiedForecast(input: {
+  incompleteData?: boolean;
   asOfDate: string;
   defaultPaymentDays?: number;
   /** Dias entre o uso do material no cronograma e o pagamento (padrão 30: pago 30 dias após o uso). */
