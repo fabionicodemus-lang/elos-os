@@ -58,6 +58,6 @@ export function BillingServiceForm({companyId,clientName,requestId,initialDate}:
     </>}
     {state.error && <p role="alert" className={`${styles.message} ${styles.error}`}>{state.error}</p>}
     <button type="submit" className="auth-primary" disabled={pending || stale || Boolean(validationError)}>{pending?'Salvando serviço e parcelas...':'Salvar serviço e preparar cobranças'}</button>
-    <p className={styles.footer}>As parcelas entram no painel de cobrança. A emissão e o envio de boletos seguem aguardando a integração Sicredi.</p>
+    <p className={styles.footer}>As parcelas entram no painel de cobrança. Selecione a construtora e as parcelas em Cobrança Elos para gerar a remessa do Sicredi.</p>
   </form>;
 }

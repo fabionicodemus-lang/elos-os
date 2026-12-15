@@ -22,7 +22,9 @@ export async function saveBillingClient(form: FormData) {
     const companyId=field(form,'company_id');
     const {data:environments,error:environmentError}=await supabase.rpc('platform_list_environments');
     if(environmentError || !environments?.some((c:{company_id:string})=>c.company_id===companyId)) throw new Error('Construtora não encontrada.');
-    const payload={name,email,phone,document,plan:field(form,'plan'),monthly_amount:billingAmount(field(form,'monthly_amount'),true),due_day:dueDay,active:form.get('active')==='on'};
+    const billing_address={street:field(form,'street'),district:field(form,'district'),zip:field(form,'zip').replace(/\D/g,''),city:field(form,'city'),state:field(form,'state').toUpperCase()};
+    if(billing_address.street.length>40 || billing_address.district.length>15 || billing_address.city.length>15 || billing_address.state.length>2 || billing_address.zip.length>8) throw new Error('Confira o endereço de cobrança.');
+    const payload={name,email,phone,document,billing_address,plan:field(form,'plan'),monthly_amount:billingAmount(field(form,'monthly_amount'),true),due_day:dueDay,active:form.get('active')==='on'};
     const {data:existing,error:lookupError}=await supabase.from('platform_billing_clients').select('company_id').eq('company_id',companyId).maybeSingle();
     if(lookupError) throw new Error('Não foi possível consultar o cadastro.');
     const {error}=existing ? await supabase.from('platform_billing_clients').update(payload).eq('company_id',companyId) : await supabase.from('platform_billing_clients').insert({...payload,company_id:companyId});
@@ -40,7 +42,7 @@ export async function prepareBillingInvoice(form: FormData) {
     if(error?.code==='23505') throw new Error('Esta cobrança já foi preparada. Só é permitida uma mensalidade por cliente e competência.');
     if(error) throw new Error('Não foi possível preparar. Confirme que o cliente está ativo e os campos estão preenchidos.');
   } catch(error) {message=error instanceof Error ? error.message : 'Falha ao preparar cobrança.';}
-  finish(message || 'Cobrança preparada. A emissão do boleto aguarda a ativação do Sicredi.',Boolean(message),field(form,'company_id'),field(form,'due_date').slice(0,7));
+  finish(message || 'Cobrança preparada. Selecione a cobrança para gerar a remessa.',Boolean(message),field(form,'company_id'),field(form,'due_date').slice(0,7));
 }
 export async function cancelBillingDraft(form: FormData) {
   const {supabase}=await requireBillingOwner();
