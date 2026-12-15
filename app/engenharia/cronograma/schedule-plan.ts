@@ -1,4 +1,5 @@
 import { rescheduleFromMove, type CalendarException } from "./schedule-cascade.mjs";
+import type { CalendarMode } from "./schedule-calendar";
 import type { ScheduleWorkbenchActivity, ScheduleWorkbenchDependency } from "./schedule-workbench";
 
 export type ScheduleMove = { movedId: string; newStart: string; newDuration: number; cascade: boolean };
@@ -6,6 +7,7 @@ type Grid = {
   activities: ScheduleWorkbenchActivity[];
   dependencies: ScheduleWorkbenchDependency[];
   exceptions: CalendarException[];
+  calendarMode?: CalendarMode;
 };
 
 export function planMove(grid: Grid, base: { status: string; work_on_saturday: boolean }, move: ScheduleMove) {
@@ -26,6 +28,10 @@ export function planMove(grid: Grid, base: { status: string; work_on_saturday: b
   });
   const changed = new Set(result.changed);
   const changes = result.activities.filter(a => changed.has(a.id));
+  // A edição de rascunhos depende do gatilho de propagação do módulo de calendário.
+  if (!execution && changes.length > 1 && grid.calendarMode === "weekly") {
+    return { changes, error: "Ajuste as sucessoras antes de mover esta atividade. A propagação automática não está disponível nesta base." };
+  }
   const locked = grid.activities.find(a => changed.has(a.id) && a.locked);
   if (locked) return { changes, error: `${locked.code} · ${locked.locked}` };
   if (execution && changes.length > 1 && grid.activities.some(a => changed.has(a.id) && a.measuredToday)) {

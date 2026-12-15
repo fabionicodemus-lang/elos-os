@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { money } from "@/components/schedule-forecast";
 import type { ScheduleWorkbenchActivity as Task, ScheduleWorkbenchBaseline, ScheduleWorkbenchDependency } from "./schedule-workbench";
 import type { ScheduleLocationOption, ScheduleServiceOption } from "./schedule-dialogs";
+import type { CalendarMode } from "./schedule-calendar";
 import { workdayCount, type CalendarException } from "./schedule-cascade.mjs";
 import { normalizeServiceText, serviceVisual } from "./schedule-visual";
 import { planMove, type ScheduleMove } from "./schedule-plan";
@@ -10,6 +11,7 @@ import { dateBR, ScheduleReview, ForecastBand } from "./schedule-review";
 export type BoardProps = {
   base: ScheduleWorkbenchBaseline; activities: Task[]; dependencies: ScheduleWorkbenchDependency[];
   services: ScheduleServiceOption[]; locations: ScheduleLocationOption[]; exceptions: CalendarException[];
+  calendarMode: CalendarMode;
   version: string; today: string; projectName: string; canMove: boolean; canManage: boolean;
   pickMonth: (value: string) => void;
   balance: boolean; service: string; setService: (value: string) => void;
@@ -312,7 +314,7 @@ export function ScheduleBoard(grid: BoardProps) {
               {row.open && row.items.map(a => <button className="sb-task" type="button" key={a.id} title={`${a.code} · ${a.name} · ${money(a.planned_cost)}`}
                 onClick={() => open(a)}>
                 <strong>{byLocation ? a.name : locationMap.get(a.location_id ?? "")?.name ?? a.name}</strong>
-                <small>{dateBR(a.planned_start).slice(0, 5)} – {dateBR(a.planned_finish).slice(0, 5)} · {a.duration_days}d
+                <small>{dateBR(a.planned_start).slice(0, 5)} – {dateBR(a.planned_finish).slice(0, 5)}{grid.calendarMode !== "unavailable" && ` · ${a.duration_days}d`}
                   {label > 210 && ` · ${money(a.planned_cost)}`}</small>
               </button>)}
             </div>
@@ -337,7 +339,7 @@ export function ScheduleBoard(grid: BoardProps) {
                     onPointerDown={e => begin(e, task)} onPointerMove={move} onPointerUp={e => release(e, task)}
                     onPointerCancel={() => setDrag(null)} onLostPointerCapture={() => setDrag(null)}
                     onClick={e => { if (!editable || e.detail === 0) open(task); }}>
-                    {barWidth > 27 && <span>{visual.abbreviation}{barWidth > 130 && ` · ${task.duration_days}d`}</span>}
+                    {barWidth > 27 && <span>{visual.abbreviation}{grid.calendarMode !== "unavailable" && barWidth > 130 && ` · ${task.duration_days}d`}</span>}
                     {execution && Number(task.progress) > 0 && <i style={{ width: `${task.progress}%` }} />}
                     {editable && barWidth > 32 && <b data-resize="true" title="Arraste para alterar a duração" />}
                   </button>

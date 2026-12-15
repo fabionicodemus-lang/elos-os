@@ -58,14 +58,19 @@ export default async function EngineeringSchedulePage({ searchParams }: {
   const grid = projectId && selectedBaseline ? await loadScheduleData(supabase, companyId, projectId, selectedBaseline, today) : null;
   const activities = grid?.activities ?? [];
   const dependencies = grid?.dependencies ?? [];
-  const canManage = manageResult.data === true && selectedBaseline?.status !== "archived" && selectedBaseline?.status !== "approved";
-  const canMove = selectedBaseline?.status === "approved" ? executionResult.data === true : canManage;
+  const blocking = baselinesResult.error ? "linhas de base"
+    : grid?.failure === "atividades" || grid?.failure === "medições" ? grid.failure : null;
+  const incomplete = [grid?.failure, servicesResult.error && "serviços", locationsResult.error && "locais"]
+    .filter(Boolean).join(", ");
+  const services = servicesResult.error ? [] : servicesResult.data;
+  const locations = locationsResult.error ? [] : locationsResult.data;
+  const canManage = !incomplete && manageResult.data === true && selectedBaseline?.status !== "archived" && selectedBaseline?.status !== "approved";
+  const canMove = !incomplete && (selectedBaseline?.status === "approved" ? executionResult.data === true : canManage);
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Selecione uma obra";
   const selectedBudget = selectedBaseline ? budgetsResult.data.find((item) => item.id === selectedBaseline.budget_id) : null;
   const latestFinish = activities.reduce((latest, item) => !latest || item.planned_finish > latest ? item.planned_finish : latest, "");
   const plannedCost = activities.reduce((sum, item) => sum + Number(item.planned_cost || 0), 0);
   const reviewCount = activities.filter((item) => item.planning_status !== "approved").length;
-  const structureError = baselinesResult.error || grid?.error || servicesResult.error || locationsResult.error;
   const meta = selectedBaseline
     ? `${selectedBaseline.code} ${selectedBaseline.status === "approved" ? "aprovada" : selectedBaseline.status === "archived" ? "arquivada" : "em revisão"} · ${selectedBudget ? `gerado do ${selectedBudget.code} ${selectedBudget.version}` : context} · início ${dateBR(selectedBaseline.start_date)}`
     : `${context} · crie uma linha de base para iniciar o planejamento`;
@@ -73,24 +78,28 @@ export default async function EngineeringSchedulePage({ searchParams }: {
   return (
     <AppShell activeGroup="engineering" activeItem="schedule" reportProjectId={projectId} eyebrow="Pré-Obra · Planejamento da obra" title="Cronograma"
       description={meta}
-      actions={canManage && selectedBaseline && !structureError ? <form action={updateScheduleBaselineStatus}><input type="hidden" name="baseline_id" value={selectedBaseline.id} /><input type="hidden" name="status" value="approved" /><ConfirmSubmitButton label="Aprovar linha de base" confirmLabel="Confirmar aprovação" title="Clique novamente para aprovar a linha de base." /></form> : undefined}>
+      actions={canManage && selectedBaseline && !blocking ? <form action={updateScheduleBaselineStatus}><input type="hidden" name="baseline_id" value={selectedBaseline.id} /><input type="hidden" name="status" value="approved" /><ConfirmSubmitButton label="Aprovar linha de base" confirmLabel="Confirmar aprovação" title="Clique novamente para aprovar a linha de base." /></form> : undefined}>
       {params.success ? <div className="auth-message success workspace-message">{params.success}</div> : null}
       {params.error ? <div className="auth-message error workspace-message">{params.error}</div> : null}
-      {structureError ? <div className="auth-message error workspace-message">Não foi possível carregar o cronograma completo. Recarregue antes de editar.</div> : null}
+      {projectId && (blocking || incomplete) ? <div role="alert" className="auth-message error workspace-message">
+        {blocking ? `Não foi possível carregar os dados de ${blocking}.`
+          : `Somente leitura. Não foi possível carregar os dados de ${incomplete}.`}{" "}
+        <a href={`?baseline=${selectedBaseline?.id ?? ""}`}>Tentar novamente</a>
+      </div> : null}
       {!projectId ? <div className="schedule-empty">Selecione uma obra no topo para acessar o cronograma.</div> : null}
 
-      {projectId && !structureError ? <section className="preobra-schedule-kpis">
-        <article><span>Atividades</span><strong>{activities.length}</strong><small>{locationsResult.data.length} locais · {servicesResult.data.length} serviços cadastrados</small></article>
+      {projectId && !blocking ? <section className="preobra-schedule-kpis">
+        <article><span>Atividades</span><strong>{activities.length}</strong><small>{locationsResult.error ? "—" : locations.length} locais · {servicesResult.error ? "—" : services.length} serviços cadastrados</small></article>
         <article><span>Início</span><strong>{dateBR(selectedBaseline?.start_date)}</strong><small>data-base</small></article>
         <article className={reviewCount ? "preobra-kpi-warn" : ""}><span>Fim atual</span><strong>{dateBR(latestFinish)}</strong><small>{reviewCount} atividades a revisar</small></article>
         <article><span>Pico de equipes</span><strong>{peakTeams(activities)} equipes</strong><small>simultâneas no planejamento</small></article>
         <article><span>Custo planejado</span><strong>{moneyCompact(plannedCost)}</strong><small>{selectedBudget ? `${selectedBudget.code} · ${selectedBudget.version}` : "linha de base atual"}</small></article>
       </section> : null}
 
-      {projectId && !structureError ? <SchedulePrevisionWorkbench
-        key={`${selectedBaseline?.id ?? projectId}-${params.service ?? ""}`} canCreate={manageResult.data === true} today={today} version={grid?.version ?? ""}
-        exceptions={grid?.exceptions ?? []} canMove={canMove} initialService={params.service ?? ""}
-        projectName={project?.name ?? "Obra selecionada"} baselines={baselines} selectedBaseline={selectedBaseline} budgets={budgetsResult.data} activities={activities} dependencies={dependencies} services={servicesResult.data} locations={locationsResult.data} canManage={canManage} defaultStartDate={(project as { construction_start_date?: string | null } | null)?.construction_start_date ?? null} /> : null}
+      {projectId && !blocking ? <SchedulePrevisionWorkbench
+        key={`${selectedBaseline?.id ?? projectId}-${params.service ?? ""}`} canCreate={!incomplete && manageResult.data === true && !budgetsResult.error} today={today} version={grid?.version ?? ""}
+        incomplete={!!incomplete} calendarMode={grid?.calendarMode ?? "exceptions"} exceptions={grid?.exceptions ?? []} canMove={canMove} initialService={params.service ?? ""}
+        projectName={project?.name ?? "Obra selecionada"} baselines={baselines} selectedBaseline={selectedBaseline} budgets={budgetsResult.data} activities={activities} dependencies={dependencies} services={services} locations={locations} canManage={canManage} defaultStartDate={(project as { construction_start_date?: string | null } | null)?.construction_start_date ?? null} /> : null}
     </AppShell>
   );
 }

@@ -157,11 +157,12 @@ export function ScheduleReview({ grid, initial, close, saved }: {
       <p>{execution ? "Base aprovada" : "Datas salvas"} · {dateBR(task.baseStart ?? task.planned_start)} a {dateBR(task.baseFinish ?? task.planned_finish)}
         {execution && <> · Atual de {dateBR(task.planned_start)} a {dateBR(task.planned_finish)}</>}</p>
       {!!incoming.length && <p>Predecessoras · {incoming.map(d => `${byId.get(d.predecessor_id)?.code ?? "—"} (${d.relation_type} ${d.lag_days}d)`).join(", ")}</p>}
+      {editable && grid.calendarMode === "weekly" && <p>Jornada de segunda a {base.work_on_saturday ? "sábado" : "sexta"}, sem desconto automático de feriados ou recessos.</p>}
       <fieldset disabled={!editable || saving}>
         <label>Início<input type="date" min="2000-01-01" max="2099-12-31" value={move.newStart}
           onChange={e => setMove({ ...move, newStart: e.target.value })} /></label>
-        <label>Dias úteis<input type="number" min="1" max="7300" value={move.newDuration || ""}
-          onChange={e => setMove({ ...move, newDuration: Number(e.target.value) })} /></label>
+        {grid.calendarMode !== "unavailable" && <label>Dias úteis<input type="number" min="1" max="7300" value={move.newDuration || ""}
+          onChange={e => setMove({ ...move, newDuration: Number(e.target.value) })} /></label>}
         <label>Término<output>{dateBR(updated?.plannedFinish ?? task.planned_finish)}</output></label>
       </fieldset>
       {editable && execution && <label className="sb-check"><input type="checkbox" checked={move.cascade} disabled={saving}
