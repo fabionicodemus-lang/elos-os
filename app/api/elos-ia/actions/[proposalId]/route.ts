@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest,NextResponse } from "next/server";
 import { executeElosIaActionProposal,rejectElosIaActionProposal } from "@/lib/elos-ia/action-executor";
 import { resolveElosIaAccess } from "@/lib/elos-ia/server";
@@ -17,7 +18,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{proposa
   const access=await resolveElosIaAccess();
   if(!access.allowed)return json({ok:false,error:"Você não tem permissão para usar o Elos IA."},403);
   const {proposalId}=await params;
-  const body=(await request.json().catch(()=>null)) as {decision?:unknown}|null;
+  const body=(await request.json().catch(()=>null)) as {decision?:unknown;review?:unknown}|null;
   const decision=body?.decision;
   try{
     if(decision==="reject"){
@@ -25,7 +26,10 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{proposa
       return json({ok:true,status:"rejected",proposal:result.proposal});
     }
     if(decision!=="execute")return json({ok:false,error:"Decisão inválida."},400);
-    const result=await executeElosIaActionProposal({supabase:access.workspace.supabase,companyId:access.workspace.companyId,proposalId});
+    const result=await executeElosIaActionProposal({supabase:access.workspace.supabase,companyId:access.workspace.companyId,proposalId,projectId:access.workspace.projectId,review:body?.review});
+    if(result.proposal.action_type==="execution_material_request"){
+      for(const path of ["/execucao/solicitacoes-materiais","/engenharia/planejamento-suprimentos","/engenharia/insumos","/dashboard"])revalidatePath(path);
+    }
     return json({ok:true,status:"executed",proposal:result.proposal,result:result.result,warnings:result.warnings});
   }catch(error){
     const message=error instanceof Error?error.message:"Não foi possível executar esta ação.";

@@ -80,10 +80,19 @@ export async function loadElosIaActionProposal(supabase:SupabaseClientLike,compa
   return result.data as ElosIaActionProposal|null;
 }
 
-export async function executeElosIaActionProposal(input:{supabase:SupabaseClientLike;companyId:string;proposalId:string}){
+export async function executeElosIaActionProposal(input:{supabase:SupabaseClientLike;companyId:string;proposalId:string;projectId?:string|null;review?:unknown}){
   const proposal=await loadElosIaActionProposal(input.supabase,input.companyId,input.proposalId);
   if(!proposal)throw new Error("A ação preparada não foi encontrada ou você não possui acesso.");
   if(["commercial_feasibility_import","execution_contract_measurement","commercial_sale_create","engineering_budget_create","procurement_supplier_offer"].includes(proposal.action_type))throw new Error("Abra o formulário do módulo para conferir os campos e salvar o cadastro.");
+  if(proposal.action_type==="execution_material_request"){
+    if(!proposal.project_id || (input.projectId && input.projectId!==proposal.project_id))throw new Error("Selecione a obra da solicitação.");
+    const submitted=await input.supabase.rpc("ai_submit_material_request",{
+      p_proposal:proposal.id,p_company:input.companyId,p_project:proposal.project_id,p_review:input.review,
+    });
+    if(submitted.error||!submitted.data?.number)throw new Error(submitted.error?.message||"Confira o registro da solicitação.");
+    const result=submitted.data as Record<string,unknown>;
+    return {proposal:{...proposal,status:"executed",result},result,warnings:[] as string[]};
+  }
   const rpc=proposal.action_type==="execution_schedule_update"?"ai_execute_schedule_action_proposal":"ai_execute_action_proposal";
   const executed=await input.supabase.rpc(rpc,{p_proposal_id:proposal.id});
   if(executed.error)throw new Error(executed.error.message);
