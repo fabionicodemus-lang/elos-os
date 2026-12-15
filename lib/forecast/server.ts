@@ -223,6 +223,7 @@ export type ProjectForecastContext = {
   /** Pedidos de compra emitidos, ainda sem nota, que entraram no comprometido. */
   openPurchaseOrders: OpenPurchaseOrder[];
   forecast: UnifiedForecastResult | null;
+  scenario?: UnifiedForecastResult;
   errors: string[];
 };
 
@@ -339,7 +340,9 @@ export async function loadProjectForecast({
   projectId,
   baselineId,
   asOfDate,
+  scenarioDates,
 }: {
+  scenarioDates?: Map<string, { plannedStart: string; plannedFinish: string }>;
   supabase: SupabaseClientLike;
   companyId: string;
   projectId: string | null;
@@ -819,7 +822,7 @@ export async function loadProjectForecast({
   commitments.push(...purchaseOrderResult.commitments);
   const openPurchaseOrders: OpenPurchaseOrder[] = purchaseOrderResult.openOrders;
 
-  const forecast = buildUnifiedForecast({
+  const input = {
     asOfDate,
     defaultPaymentDays: number(project?.forecast_default_payment_days ?? 30),
     workOnSaturday: baseline.work_on_saturday,
@@ -828,9 +831,20 @@ export async function loadProjectForecast({
     actualPayments: actualPayments.map((source) => ({ id: source.id, kind: source.kind, serviceId: source.serviceId, amount: source.amount, paidAt: source.paidAt! })),
     openPayables: openPayables.map((source) => ({ id: source.id, kind: source.kind, serviceId: source.serviceId, amount: source.amount, dueDate: source.dueDate! })),
     commitments,
-  });
+  };
+  const forecast = buildUnifiedForecast(input);
+  // Mesmo orçamento, títulos, medições e regras nos dois cenários. Só as datas variam.
+  const scenario = scenarioDates?.size ? buildUnifiedForecast({
+    ...input,
+    activities: forecastActivities.map(activity => {
+      const next = scenarioDates.get(activity.id);
+      if (!next) return activity;
+      return { ...activity, currentStart: next.plannedStart, currentFinish: next.plannedFinish };
+    }),
+  }) : undefined;
 
   return {
+    scenario,
     project,
     baseline,
     baselines,

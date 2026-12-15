@@ -1,3 +1,5 @@
+import { ScheduleForecast } from "@/components/schedule-forecast";
+import { summarizeForecast } from "@/lib/forecast/schedule-summary.mjs";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { loadProjectForecast } from "@/lib/forecast/server";
@@ -32,13 +34,6 @@ function monthLabel(key: string) {
   return `${month}/${year.slice(2)}`;
 }
 
-function compactMoney(value: number) {
-  const absolute = Math.abs(value);
-  if (absolute >= 1_000_000) return `${value < 0 ? "-" : ""}R$ ${(absolute / 1_000_000).toFixed(1).replace(".", ",")} mi`;
-  if (absolute >= 1_000) return `${value < 0 ? "-" : ""}R$ ${(absolute / 1_000).toFixed(0)} mil`;
-  return money(value);
-}
-
 export default async function ForecastByServicePage({
   searchParams,
 }: {
@@ -58,7 +53,7 @@ export default async function ForecastByServicePage({
   const projectLabel = context.project
     ? `${context.project.code ? `${context.project.code} · ` : ""}${context.project.name}`
     : "Selecione uma obra";
-  const maxMonthly = Math.max(1, ...(forecast?.months.map((month) => month.projected) ?? [1]));
+  const scheduled = new Set(context.activities.flatMap(item => item.service_id ? [item.service_id] : []));
 
   return (
     <AppShell
@@ -69,6 +64,7 @@ export default async function ForecastByServicePage({
       description={`${company.name} · ${projectLabel} · realizado, comprometido e a comprometer sem dupla contagem.`}
       actions={
         <>
+          <Link prefetch={false} className="elos-button" href={context.baseline ? `/engenharia/cronograma?baseline=${context.baseline.id}` : "/engenharia/cronograma"}>Cronograma</Link>
           <Link prefetch={false} className="elos-button" href="/engenharia/previsao-financeira/prazo-fixo">Prazo fixo</Link>
           <Link prefetch={false} className="elos-button" href="/engenharia/previsao-financeira/historico">Histórico de previsões</Link>
           <Link prefetch={false} className="elos-button" href="/engenharia/curvas">Curvas</Link>
@@ -108,6 +104,7 @@ export default async function ForecastByServicePage({
               </form>
             ) : null}
             <form action={updateForecastSettings} className="forecast-settings-form">
+              <input type="hidden" name="baseline_id" value={context.baseline.id} />
               <label>Prazo padrão da obra<input name="forecast_default_payment_days" type="number" min="0" max="365" defaultValue={forecast.defaultPaymentDays} /></label>
               <span>dias corridos após a execução</span>
               <button type="submit">Salvar</button>
@@ -138,25 +135,8 @@ export default async function ForecastByServicePage({
             </section>
           ) : null}
 
-          <section className="forecast-monthly-panel">
-            <div className="section-heading"><div><span>Composição mensal</span><h2>Realizado, comprometido e a comprometer</h2></div><p>{forecast.months.length} competência(s)</p></div>
-            <div className="forecast-monthly-scroll">
-              <div className="forecast-monthly-chart" style={{ minWidth: `${Math.max(900, forecast.months.length * 88)}px` }}>
-                {forecast.months.map((month) => (
-                  <article key={month.key}>
-                    <div className="forecast-stack" title={`${monthLabel(month.key)} · ${money(month.projected)}`}>
-                      <span className="actual" style={{ height: `${month.actual / maxMonthly * 100}%` }} />
-                      <span className="committed" style={{ height: `${month.committed / maxMonthly * 100}%` }} />
-                      <span className="to-commit" style={{ height: `${month.toCommit / maxMonthly * 100}%` }} />
-                    </div>
-                    <strong>{monthLabel(month.key)}</strong>
-                    <small>{compactMoney(month.projected)}</small>
-                  </article>
-                ))}
-              </div>
-            </div>
-            <div className="forecast-legend"><span><i className="actual" />Realizado</span><span><i className="committed" />Comprometido</span><span><i className="to-commit" />A comprometer</span></div>
-          </section>
+          <ScheduleForecast key={context.baseline.id} data={summarizeForecast(forecast)}
+            baseline={context.baseline.id} scheduled={[...scheduled]} />
 
           <section className="registry-table-panel forecast-service-panel">
             <div className="section-heading"><div><span>Gestão por serviço</span><h2>Orçamento e custo final projetado</h2></div><p>{forecast.services.length} linha(s)</p></div>
@@ -170,7 +150,10 @@ export default async function ForecastByServicePage({
                 <tbody>
                   {forecast.services.map((service) => (
                     <tr key={service.id} className={service.deviation > 0 ? "danger" : ""}>
-                      <td><strong>{service.code ? `${service.code} · ` : ""}{service.name}</strong>{service.committedPayable > 0 ? <small>{money(service.committedPayable)} em payables abertas</small> : null}</td>
+                      <td><strong>{service.code ? `${service.code} · ` : ""}{service.name}</strong>{service.committedPayable > 0 ? <small>{money(service.committedPayable)} em títulos abertos</small> : null}
+                        {scheduled.has(service.id) && <Link prefetch={false} style={{ display: "block", color: "#00615c" }}
+                          href={`/engenharia/cronograma?baseline=${context.baseline?.id}&service=${service.id}`}>Ver no cronograma →</Link>}
+                      </td>
                       <td>
                         {service.financialMode === "fixed_term" ? (
                           <Link prefetch={false} href="/engenharia/previsao-financeira/prazo-fixo" className="forecast-mode-badge fixed-term" title="Saldo dividido igualmente por mês, fora do cronograma">

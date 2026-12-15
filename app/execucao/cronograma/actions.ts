@@ -8,6 +8,11 @@ import { requireCompanyPermission } from "@/lib/workspace";
 
 const LIST_PATH = "/execucao/cronograma";
 
+function refreshExecutionSchedule() {
+  for (const path of [LIST_PATH, "/engenharia/cronograma", "/engenharia/curvas", "/engenharia/previsao-financeira",
+    "/financeiro/previsao-saidas", "/financeiro/fluxo-de-caixa", "/dashboard"]) revalidatePath(path);
+}
+
 function text(formData: FormData, key: string) {
   return String(formData.get(key) ?? "").trim();
 }
@@ -102,10 +107,7 @@ export async function recordScheduleProgress(formData: FormData) {
     redirect(resultUrl(error.message, "error", baselineId, measurementDate));
   }
 
-  revalidatePath(LIST_PATH);
-  revalidatePath("/engenharia/cronograma");
-  revalidatePath("/engenharia/curvas");
-  revalidatePath("/dashboard");
+  refreshExecutionSchedule();
   redirect(resultUrl("Medição registrada e cronograma atual atualizado.", "success", baselineId, measurementDate));
 }
 
@@ -113,7 +115,7 @@ export async function voidScheduleProgress(formData: FormData) {
   const { supabase, companyId, projectId } = await requireCompanyPermission("execution.schedule.manage");
   if (!projectId) redirect(resultUrl("Selecione uma obra.", "error"));
   const { error } = await supabase.rpc("void_execution_schedule_progress", { p_company_id: companyId, p_project_id: projectId, p_measurement_id: text(formData, "measurement_id"), p_reason: text(formData, "reason") });
-  for (const path of [LIST_PATH, "/dashboard", "/engenharia/curvas", "/engenharia/previsao-financeira"]) revalidatePath(path);
+  refreshExecutionSchedule();
   redirect(resultUrl(error ? error.message : "Lançamento anulado. Histórico preservado e avanço recalculado.", error ? "error" : "success", text(formData, "baseline_id"), text(formData, "date")));
 }
 
@@ -214,7 +216,7 @@ export async function importFlowStandaloneHistory(formData: FormData) {
     }
   }
 
-  for (const path of [LIST_PATH, "/engenharia/cronograma", "/engenharia/curvas", "/dashboard"]) revalidatePath(path);
+  refreshExecutionSchedule();
   const s = result.summary;
   redirect(resultUrl(
     `Flow conciliado: ${s.matchedActivities} atividades, ${s.importedMeasurements} medições históricas, ${s.newReplans} reprogramações; ${s.existingPreserved} registros existentes preservados; ${s.correctedProgress} retificações auditadas. Baseline e orçamento intocados.`,

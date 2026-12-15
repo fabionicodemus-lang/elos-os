@@ -35,6 +35,7 @@ function isUuid(value: string) {
 }
 
 export async function updateForecastSettings(formData: FormData) {
+  const baseline = String(formData.get("baseline_id") ?? "");
   const paymentDays = Number.parseInt(String(formData.get("forecast_default_payment_days") ?? ""), 10);
   if (!Number.isFinite(paymentDays) || paymentDays < 0 || paymentDays > 365) {
     redirect(pageUrl("Informe um prazo padrão entre 0 e 365 dias."));
@@ -52,9 +53,10 @@ export async function updateForecastSettings(formData: FormData) {
   if (error) redirect(pageUrl(error.message));
 
   revalidatePath(PATH);
+  revalidatePath("/engenharia/cronograma");
   revalidatePath("/engenharia/curvas");
   revalidatePath("/financeiro/fluxo-de-caixa");
-  redirect(pageUrl("Prazo padrão da previsão atualizado.", "success"));
+  redirect(pageUrl("Prazo padrão da previsão atualizado.", "success", isUuid(baseline) ? baseline : null));
 }
 
 export async function updateServiceFinancialMode(formData: FormData) {
@@ -85,6 +87,7 @@ export async function updateServiceFinancialMode(formData: FormData) {
   if (error) redirect(pageUrl(error.message, "error", baselineId));
 
   revalidatePath(PATH);
+  revalidatePath("/engenharia/cronograma");
   revalidatePath("/engenharia/curvas");
   revalidatePath("/financeiro/fluxo-de-caixa");
   redirect(pageUrl(
@@ -181,6 +184,7 @@ export async function createForecastSnapshot(formData: FormData) {
   if (error) redirect(pageUrl(error.message, "error", baselineId));
 
   revalidatePath(PATH);
+  revalidatePath("/engenharia/cronograma");
   revalidatePath(HISTORY_PATH);
   redirect(pageUrl("Previsão do mês congelada. O registro histórico não será alterado por mudanças futuras.", "success", baselineId));
 }
@@ -241,6 +245,7 @@ export async function saveFixedTermService(formData: FormData) {
   if (error) redirect(fixedTermUrl(error.message));
 
   revalidatePath(PATH);
+  revalidatePath("/engenharia/cronograma");
   revalidatePath(FIXED_TERM_PATH);
   revalidatePath("/engenharia/curvas");
   revalidatePath("/financeiro/fluxo-de-caixa");
@@ -263,6 +268,7 @@ export async function removeFixedTermService(formData: FormData) {
   if (error) redirect(fixedTermUrl(error.message));
 
   revalidatePath(PATH);
+  revalidatePath("/engenharia/cronograma");
   revalidatePath(FIXED_TERM_PATH);
   redirect(fixedTermUrl("Serviço voltou a seguir o cronograma.", "success"));
 }

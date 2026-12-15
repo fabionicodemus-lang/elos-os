@@ -7,7 +7,10 @@ import { requireCompanyPermission } from "@/lib/workspace";
 import { linkBudgetItemsToCatalog } from "@/lib/budget-service-link";
 import { defaultStageWindow, planScheduleFromBudget } from "./schedule-generation.mjs";
 import { extractSchedulePayload } from "./schedule-portable.mjs";
-import { rescheduleFromMove } from "./schedule-cascade.mjs";
+import { loadProjectForecast } from "@/lib/forecast/server";
+import { loadScheduleData, scheduleToday } from "./schedule-data";
+import { planMove, type ScheduleMove } from "./schedule-plan";
+import { summarizeForecast } from "@/lib/forecast/schedule-summary.mjs";
 
 const LIST_PATH = "/engenharia/cronograma";
 const baselineStatuses = new Set(["draft", "review", "approved", "archived"]);
@@ -24,6 +27,11 @@ type Takeoff = {
 type Service = { id: string; code: string; description: string; unit: string };
 type Location = { id: string; code: string; name: string; sort_order: number };
 type BudgetItem = { service_id: string | null; total_direct_cost: number; status: "active" | "inactive" };
+
+function refreshSchedule() {
+  for (const path of [LIST_PATH, "/execucao/cronograma", "/engenharia/curvas", "/engenharia/previsao-financeira",
+    "/financeiro/previsao-saidas", "/financeiro/fluxo-de-caixa", "/dashboard"]) revalidatePath(path);
+}
 
 function text(formData: FormData, key: string) {
   return String(formData.get(key) ?? "").trim();
@@ -97,6 +105,9 @@ async function loadBaseline(formData: FormData, permission = "schedule.manage") 
     redirect(resultUrl("A linha de base selecionada não está disponível."));
   }
 
+  if (baseline.status === "approved") {
+    redirect(resultUrl("Esta base já foi aprovada. Use a reprogramação para ajustar as datas atuais.", "error", baseline.id));
+  }
   // Usa a obra da própria linha de base (o seletor pode ter mudado em outra aba).
   return { supabase, companyId, projectId: baseline.project_id as string, userId, baseline };
 }
@@ -157,7 +168,7 @@ export async function createScheduleBaseline(formData: FormData) {
     redirect(resultUrl(message));
   }
 
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   redirect(resultUrl("Linha de base criada. Agora gere ou cadastre as atividades.", "success", data.id));
 }
 
@@ -182,7 +193,10 @@ export async function createScheduleActivity(formData: FormData) {
     redirect(resultUrl("Revise os dados da atividade.", "error", references.baseline.id));
   }
 
-  const durationDays = Math.max(1, Math.ceil(quantity / (productivity * teamCount)));
+  const durationDays = numberValue(formData, "duration_override", Math.max(1, Math.ceil(quantity / (productivity * teamCount))));
+  if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 7300) {
+    redirect(resultUrl("Revise a duração em dias úteis.", "error", references.baseline.id));
+  }
   const normalizedStart = normalizeStartDate(plannedStartDate, references.baseline.work_on_saturday);
   const plannedFinish = addWorkdays(normalizedStart, durationDays, references.baseline.work_on_saturday);
 
@@ -233,7 +247,7 @@ export async function createScheduleActivity(formData: FormData) {
     if (dependencyError) redirect(resultUrl(dependencyError.message, "error", references.baseline.id));
   }
 
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   redirect(resultUrl("Atividade adicionada ao cronograma.", "success", references.baseline.id));
 }
 
@@ -258,7 +272,10 @@ export async function updateScheduleActivity(formData: FormData) {
     redirect(resultUrl("Revise os dados da atividade.", "error", references.baseline.id));
   }
 
-  const durationDays = Math.max(1, Math.ceil(quantity / (productivity * teamCount)));
+  const durationDays = numberValue(formData, "duration_override", Math.max(1, Math.ceil(quantity / (productivity * teamCount))));
+  if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 7300) {
+    redirect(resultUrl("Revise a duração em dias úteis.", "error", references.baseline.id));
+  }
   const normalizedStart = normalizeStartDate(plannedStartDate, references.baseline.work_on_saturday);
   const plannedFinish = addWorkdays(normalizedStart, durationDays, references.baseline.work_on_saturday);
 
@@ -290,29 +307,36 @@ export async function updateScheduleActivity(formData: FormData) {
 
   if (error) redirect(resultUrl(error.message, "error", references.baseline.id));
 
-  const { error: deleteError } = await references.supabase
-    .from("engineering_schedule_dependencies")
-    .delete()
-    .eq("successor_id", activityId)
-    .eq("baseline_id", references.baseline.id)
-    .eq("company_id", references.companyId);
-  if (deleteError) redirect(resultUrl(deleteError.message, "error", references.baseline.id));
-
-  if (predecessorId) {
-    const { error: dependencyError } = await references.supabase.from("engineering_schedule_dependencies").insert({
+  // O formulário exibe só a predecessora principal. Preserve os demais vínculos.
+  const previous = optional(formData, "previous_predecessor");
+  const link = {
+    predecessor_id: predecessorId,
+    relation_type: relationType,
+    lag_days: Number.isFinite(lagDays) ? lagDays : 0,
+  };
+  const table = references.supabase.from("engineering_schedule_dependencies");
+  if (previous) {
+    const mutation = predecessorId ? table.update(link) : table.delete();
+    const { error: linkError } = await mutation
+      .eq("predecessor_id", previous)
+      .eq("successor_id", activityId)
+      .eq("baseline_id", references.baseline.id)
+      .eq("project_id", references.projectId)
+      .eq("company_id", references.companyId);
+    if (linkError) redirect(resultUrl(linkError.message, "error", references.baseline.id));
+  } else if (predecessorId) {
+    const { error: linkError } = await table.insert({
+      ...link,
       company_id: references.companyId,
       project_id: references.projectId,
       baseline_id: references.baseline.id,
-      predecessor_id: predecessorId,
       successor_id: activityId,
-      relation_type: relationType,
-      lag_days: Number.isFinite(lagDays) ? lagDays : 0,
       created_by: references.userId,
     });
-    if (dependencyError) redirect(resultUrl(dependencyError.message, "error", references.baseline.id));
+    if (linkError) redirect(resultUrl(linkError.message, "error", references.baseline.id));
   }
 
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   redirect(resultUrl("Atividade atualizada.", "success", references.baseline.id));
 }
 
@@ -346,7 +370,7 @@ export async function updateScheduleBaselineStatus(formData: FormData) {
     .eq("project_id", references.projectId);
 
   if (error) redirect(resultUrl(error.message, "error", references.baseline.id));
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   redirect(resultUrl(status === "approved" ? "Linha de base aprovada e oficializada." : "Status da linha de base atualizado.", "success", references.baseline.id));
 }
 
@@ -354,9 +378,6 @@ export async function updateScheduleBaselineStatus(formData: FormData) {
 // abrir e aprovar atividade por atividade para poder oficializar a linha de base).
 export async function approveAllScheduleActivities(formData: FormData) {
   const references = await loadBaseline(formData);
-  if (references.baseline.status === "approved") {
-    redirect(resultUrl("A linha de base já está oficializada.", "error", references.baseline.id));
-  }
   const { data, error } = await references.supabase
     .from("engineering_schedule_activities")
     .update({ planning_status: "approved", updated_at: new Date().toISOString() })
@@ -367,7 +388,7 @@ export async function approveAllScheduleActivities(formData: FormData) {
     .neq("planning_status", "approved")
     .select("id");
   if (error) redirect(resultUrl(error.message, "error", references.baseline.id));
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   redirect(resultUrl(`${data?.length ?? 0} atividade(s) aprovada(s).`, "success", references.baseline.id));
 }
 
@@ -538,7 +559,7 @@ export async function generateScheduleFromTakeoffs(formData: FormData) {
     if (dependencyError) redirect(resultUrl(dependencyError.message, "error", baseline.id));
   }
 
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   const budgetValueLabel = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }).format(plan.totals.budgetValue);
   redirect(resultUrl(`${plan.activities.length} atividade(s) gerada(s) para ${plan.totals.serviceCount} serviço(s) do orçamento (${budgetValueLabel}). Valores ancorados no orçamento; revise as premissas de produtividade.`, "success", baseline.id));
 }
@@ -676,82 +697,94 @@ export async function importScheduleFromHtml(formData: FormData) {
     if (dependencyError) redirect(resultUrl(dependencyError.message, "error", baseline.id));
   }
 
-  revalidatePath(LIST_PATH);
+  refreshSchedule();
   const unmatchedNote = unmatched > 0 ? ` ${unmatched} atividade(s) do arquivo sem correspondência foram ignoradas.` : "";
   redirect(resultUrl(`Cronograma reimportado: ${updates.length} atividade(s) e ${newDependencies.length} amarração(ões) atualizadas. Valores mantidos travados no orçamento.${unmatchedNote}`, "success", baseline.id));
 }
 
-type CascadeActivityRow = { id: string; planned_start: string; planned_finish: string; duration_days: number };
-type CascadeDependencyRow = { predecessor_id: string; successor_id: string; relation_type: "FS" | "SS" | "FF" | "SF"; lag_days: number };
+type DatesRequest = { baselineId: string; version: string; move: ScheduleMove };
+const stale = "O cronograma mudou. Atualize a página para conferir as datas antes de continuar.";
 
-// Move uma atividade no tempo (arrastar) e reprograma as sucessoras em cascata,
-// respeitando as amarrações (FS/SS/FF/SF + defasagem). Persiste apenas o
-// planejamento no tempo; valores permanecem intactos.
-export async function moveScheduleActivity(formData: FormData) {
-  const references = await loadBaseline(formData);
-  const { supabase, companyId, projectId, baseline } = references;
-
-  const activityId = text(formData, "activity_id");
-  const newStart = text(formData, "new_start").slice(0, 10);
-  const cascade = formData.get("cascade") !== "off";
-  if (!activityId || !parseIsoDate(newStart)) {
-    redirect(`${LIST_PATH}?baseline=${baseline.id}`);
+async function readPlan(request: DatesRequest, write: boolean) {
+  const { supabase, companyId, projectId, userId } = await requireCompanyPermission("schedule.view");
+  if (!projectId) return { error: stale } as const;
+  const { data: base, error } = await supabase.from("engineering_schedule_baselines")
+    .select("id, status, work_on_saturday").eq("id", request.baselineId)
+    .eq("company_id", companyId).eq("project_id", projectId).maybeSingle();
+  if (error || !base || base.status === "archived") return { error: stale } as const;
+  if (write) {
+    const permission = base.status === "approved" ? "execution.schedule.manage" : "schedule.manage";
+    const workspace = await requireCompanyPermission(permission);
+    if (workspace.projectId !== projectId || workspace.companyId !== companyId) return { error: stale } as const;
   }
+  const today = scheduleToday();
+  const grid = await loadScheduleData(supabase, companyId, projectId, base, today);
+  if (grid.error || grid.version !== request.version) return { error: stale } as const;
+  const plan = planMove(grid, base, request.move);
+  if (plan.error || !plan.changes.length) return { error: plan.error || "Não há alteração de datas." } as const;
+  return { error: null, changes: plan.changes, base, grid, today, supabase, companyId, projectId, userId };
+}
 
-  const [activitiesResult, dependenciesResult] = await Promise.all([
-    fetchAllRows<CascadeActivityRow>(async (from, to) => {
-      const { data, error } = await supabase
-        .from("engineering_schedule_activities")
-        .select("id, planned_start, planned_finish, duration_days")
-        .eq("company_id", companyId)
-        .eq("project_id", projectId)
-        .eq("baseline_id", baseline.id)
-        .eq("record_status", "active")
-        .range(from, to);
-      return { data: (data ?? []) as CascadeActivityRow[], error };
-    }),
-    fetchAllRows<CascadeDependencyRow>(async (from, to) => {
-      const { data, error } = await supabase
-        .from("engineering_schedule_dependencies")
-        .select("predecessor_id, successor_id, relation_type, lag_days")
-        .eq("company_id", companyId)
-        .eq("project_id", projectId)
-        .eq("baseline_id", baseline.id)
-        .range(from, to);
-      return { data: (data ?? []) as CascadeDependencyRow[], error };
-    }),
-  ]);
-
-  if (activitiesResult.error || dependenciesResult.error) {
-    redirect(resultUrl("Não foi possível carregar o cronograma para mover a atividade.", "error", baseline.id));
-  }
-  if (!activitiesResult.data.some((activity) => activity.id === activityId)) {
-    redirect(`${LIST_PATH}?baseline=${baseline.id}`);
-  }
-
-  const reschedule = rescheduleFromMove({
-    activities: activitiesResult.data,
-    dependencies: dependenciesResult.data,
-    movedId: activityId,
-    newStart,
-    workOnSaturday: baseline.work_on_saturday,
-    cascade,
+export async function scheduleForecast(baselineId: string, preview?: Omit<DatesRequest, "baselineId">) {
+  const { supabase, companyId, projectId } = await requireCompanyPermission("schedule.view");
+  const plan = preview ? await readPlan({ ...preview, baselineId }, false) : null;
+  if (!projectId || (plan && plan.error !== null)) return { error: plan?.error ?? stale, data: null };
+  const context = await loadProjectForecast({
+    supabase, companyId, projectId, baselineId, asOfDate: plan?.today ?? scheduleToday(),
+    scenarioDates: plan ? new Map(plan.changes.map(item => [item.id, item])) : undefined,
   });
-
-  const changed = new Set(reschedule.changed);
-  const updates = reschedule.activities.filter((activity) => changed.has(activity.id));
-  const timestamp = new Date().toISOString();
-  for (const update of updates) {
-    const { error } = await supabase
-      .from("engineering_schedule_activities")
-      .update({ planned_start: update.plannedStart, planned_finish: update.plannedFinish, updated_at: timestamp })
-      .eq("id", update.id)
-      .eq("baseline_id", baseline.id)
-      .eq("company_id", companyId)
-      .eq("project_id", projectId);
-    if (error) redirect(resultUrl(`Falha ao mover atividade: ${error.message}`, "error", baseline.id));
+  if (context.errors.length || !context.forecast || context.baseline?.id !== baselineId) {
+    return { error: "A previsão está incompleta. Confira os avisos na Previsão Financeira.", data: null };
   }
+  return { error: null, data: summarizeForecast(context.forecast, context.scenario) };
+}
 
-  revalidatePath(LIST_PATH);
-  redirect(`${LIST_PATH}?baseline=${baseline.id}`);
+export async function moveScheduleActivity(request: DatesRequest): Promise<{ error: string | null }> {
+  const plan = await readPlan(request, true);
+  if (plan.error !== null) return { error: plan.error };
+  const { changes, base, grid, today, supabase, companyId, projectId, userId } = plan;
+  const anchor = changes.find(a => a.id === request.move.movedId);
+  const original = grid.activities.find(a => a.id === request.move.movedId);
+  if (!anchor || !original) return { error: stale };
+
+  if (base.status !== "approved") {
+    // Uma única escrita. Os gatilhos do calendário, da rede e dos pares CER/PPO
+    // fazem a propagação na mesma transação, sem salvar uma cadeia pela metade.
+    const { data, error } = await supabase.from("engineering_schedule_activities")
+      .update({ planned_start: anchor.plannedStart, planned_finish: anchor.plannedFinish,
+        duration_days: anchor.durationDays, updated_at: new Date().toISOString() })
+      .eq("company_id", companyId).eq("project_id", projectId).eq("baseline_id", base.id)
+      .eq("id", anchor.id).eq("updated_at", original.updated_at).eq("record_status", "active").select("id").maybeSingle();
+    if (error || !data) return { error: error?.message ?? stale };
+  } else {
+    // Em execução, nunca reescrever a linha de base. A retificação de hoje
+    // modifica somente datas e justificativa, com controle de concorrência.
+    const note = "Reprogramação pelo cronograma. Avanço e custos preservados.";
+    const current = grid.latest.get(anchor.id);
+    if (current?.measurement_date === today) {
+      const { data, error } = await supabase.from("engineering_schedule_progress_measurements")
+        .update({ current_start: anchor.plannedStart, current_finish: anchor.plannedFinish,
+          notes: [current.notes, note].filter(Boolean).join("\n"), updated_at: new Date().toISOString() })
+        .eq("company_id", companyId).eq("project_id", projectId).eq("baseline_id", base.id)
+        .eq("id", current.id).eq("activity_id", anchor.id).eq("updated_at", current.updated_at)
+        .is("voided_at", null).select("id").maybeSingle();
+      if (error || !data) return { error: error?.message ?? stale };
+    } else {
+      // POST único e atômico, sem upsert. Um conflito de data cancela o lote.
+      const rows = changes.map(item => {
+        const m = grid.latest.get(item.id);
+        return {
+          company_id: companyId, project_id: projectId, baseline_id: base.id, activity_id: item.id,
+          measurement_date: today, current_start: item.plannedStart, current_finish: item.plannedFinish,
+          actual_start: m?.actual_start ?? null, actual_finish: m?.actual_finish ?? null,
+          progress_percent: m?.progress_percent ?? 0, actual_quantity: m?.actual_quantity ?? 0,
+          actual_cost: m?.actual_cost ?? 0, team_count: m?.team_count ?? null, notes: note, created_by: userId,
+        };
+      });
+      const { error } = await supabase.from("engineering_schedule_progress_measurements").insert(rows);
+      if (error) return { error: error.code === "23505" ? stale : error.message };
+    }
+  }
+  refreshSchedule();
+  return { error: null };
 }

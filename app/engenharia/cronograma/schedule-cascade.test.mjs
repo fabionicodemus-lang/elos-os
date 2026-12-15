@@ -1,3 +1,4 @@
+import { planMove } from "./schedule-plan.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rescheduleFromMove } from "./schedule-cascade.mjs";
@@ -106,4 +107,62 @@ test("Ciclo não perde atividades (fallback estável)", () => {
     movedId: "A", newStart: "2026-08-05", workOnSaturday: false, cascade: true,
   });
   assert.equal(result.activities.length, 2);
+});
+
+test("redimensionar respeita feriado, domingo excepcional e vínculo FS", () => {
+  const result = rescheduleFromMove({
+    activities: acts, dependencies: fs, movedId: "A", newStart: "2026-08-06", newDuration: 4,
+    exceptions: [
+      { exception_date: "2026-08-07", exception_type: "non_working" },
+      { exception_date: "2026-08-09", exception_type: "working" },
+    ],
+  });
+  assert.equal(find(result, "A").plannedFinish, "2026-08-11");
+  assert.equal(find(result, "A").durationDays, 4);
+  assert.equal(find(result, "B").plannedStart, "2026-08-12");
+});
+
+test("não normaliza atividades sem vínculo nem altera datas de outro ramo da obra", () => {
+  const result = rescheduleFromMove({
+    activities: [...acts, activity("X", "2026-08-08", "2026-09-01", 2), activity("Y", "2026-08-03", "2026-08-04", 2)],
+    dependencies: [...fs, { ...fs[0], predecessor_id: "X", successor_id: "Y" }],
+    movedId: "A", newStart: "2026-08-05",
+  });
+  assert.deepEqual(result.changed, ["A", "B"]);
+  assert.equal(find(result, "X").plannedFinish, "2026-09-01");
+  assert.equal(find(result, "Y").plannedStart, "2026-08-03");
+});
+
+test("a prévia sincroniza apenas as datas do par de mão de obra do mesmo pavimento", () => {
+  const tasks = [
+    { ...acts[0], code: "CER-P01", location_id: "P01" },
+    { ...acts[1], code: "MO-CER-P01", location_id: "P01" },
+    { ...acts[1], id: "C", code: "MO-CER-P02", location_id: "P02" },
+  ];
+  const result = rescheduleFromMove({ activities: tasks, movedId: "B", newStart: "2026-08-06", cascade: false });
+  assert.deepEqual(result.changed, ["A", "B"]);
+  assert.equal(find(result, "A").plannedFinish, find(result, "B").plannedFinish);
+  assert.equal(tasks[0].planned_start, "2026-08-03");
+});
+
+test("reprogramação rejeita datas inexistentes e durações inválidas antes da simulação", () => {
+  const grid = { activities: acts, dependencies: fs, exceptions: [] };
+  const base = { status: "approved", work_on_saturday: false };
+  const move = { movedId: "A", newStart: "2026-08-05", newDuration: 5, cascade: false };
+  for (const change of [{ newStart: "2026-02-31" }, { newDuration: 0 }, { newDuration: 1.5 }, { movedId: "Z" }]) {
+    assert.ok(planMove(grid, base, { ...move, ...change }).error);
+  }
+  assert.equal(planMove(grid, base, move).changes.length, 1);
+  assert.equal(planMove(grid, { ...base, status: "draft" }, move).changes.length, 2);
+});
+
+test("reprogramação não substitui atividade concluída ou registro de hoje em lote", () => {
+  const base = { status: "approved", work_on_saturday: false };
+  const move = { movedId: "A", newStart: "2026-08-05", newDuration: 5, cascade: true };
+  const grid = { activities: [acts[0], { ...acts[1], locked: "Atividade concluída.", code: "B" }], dependencies: fs, exceptions: [] };
+  assert.match(planMove(grid, base, move).error, /concluída/);
+  assert.equal(planMove(grid, base, { ...move, cascade: false }).error, null);
+  grid.activities = [{ ...acts[0], measuredToday: true }, acts[1]];
+  assert.match(planMove(grid, base, move).error, /registro de hoje/);
+  assert.equal(planMove(grid, base, { ...move, cascade: false }).error, null);
 });
