@@ -84,6 +84,7 @@ function Impact({ baseline, preview, serviceId }: { baseline: string; preview: P
   const { data, status } = useForecast(baseline, preview);
   if (!data) return status;
   const rows = data.months.filter(m => m.delta);
+  const rounding = Math.abs(rows.reduce((sum, m) => sum + Math.round(m.delta * 100), 0) - Math.round(data.totalDelta * 100)) / 100;
   const service = data.services.find(item => item.id === serviceId);
   return <>
     <div className="sb-subtitle">
@@ -99,6 +100,9 @@ function Impact({ baseline, preview, serviceId }: { baseline: string; preview: P
             <td>{money(m.projected)}</td><td className={m.delta > 0 ? "sb-plus" : "sb-minus"}>{m.delta > 0 ? "+" : ""}{money(m.delta)}</td>
           </tr>)}</tbody></table>
       </div>}
+    {!!rows.length && <p><strong>{data.totalDelta === 0 ? "Custo total da obra preservado" : `Variação do custo total de ${money(data.totalDelta)}`}</strong>
+      {rounding > 0 && <> · O arredondamento por mês gera uma diferença de {money(rounding)} na soma exibida.</>}
+    </p>}
     {!!data.warnings.length && <details><summary>{data.warnings.length === 1 ? "1 aviso da previsão" : `${data.warnings.length} avisos da previsão`}</summary>
       {data.warnings.map((warning, i) => <p key={i}>{warning}</p>)}</details>}
   </>;
