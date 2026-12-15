@@ -736,11 +736,19 @@ export async function loadProjectForecast({
   } catch (error) {
     errors.push(error instanceof Error ? error.message : "Histórico financeiro indisponível.");
   }
+  // Uma consulta incompleta compromete o conjunto. Já um título com
+  // histórico inconsistente afeta somente o serviço ao qual foi apropriado.
+  const incompleteData = errors.length > 0;
+  const incompleteServices = new Set<string>();
   const actualPayments: AllocatedFinancialSource[] = [];
   const openPayables: AllocatedFinancialSource[] = [];
   const importedReviews = importedEstimateReview(manualInvoicesResult.data);
   const contractPayables = new Set<string>();
   for (const payable of payablesResult.data) {
+    const history = paymentHistory.get(`payable:${payable.id}`) ?? [];
+    // O legado pode manter paid_amount em duplicatas já canceladas. Sem
+    // eventos financeiros não há fluxo. Havendo eventos, valide-os normalmente.
+    if (payable.status === "cancelled" && !history.length) continue;
     const measurement = measurementFromPayable(payable, measurementByPayableId, measurementBySourceId);
     // A medição direta prevalece sobre o vínculo indireto pela nota. Nos
     // dois caminhos o histórico do título continua sendo a única fonte de caixa.
@@ -749,8 +757,12 @@ export async function loadProjectForecast({
     );
     if (measurement) contractPayables.add(payable.id);
     const kind = invoiceContract ? "contract" : payableKind(payable, measurement);
-    const timeline = titleFinancialTimeline(payable,paymentHistory.get(`payable:${payable.id}`) ?? []);
-    if (!timeline.history_complete || !timeline.history_dates_complete) errors.push(`Histórico por data pendente no título ${payable.id}.`);
+    const timeline = titleFinancialTimeline(payable, history);
+    if (!timeline.history_complete || !timeline.history_dates_complete) {
+      errors.push(`Histórico por data pendente no título ${payable.id}.`);
+      const affected = measurement ? itemsByMeasurement.get(measurement.id) : allocationsByPayable.get(payable.id);
+      for (const item of affected ?? []) if (item.service_id) incompleteServices.add(item.service_id);
+    }
     for (const event of timeline.entries) {
       const allocated = allocatePayable(payable,event.amount,measurement,itemsByMeasurement,allocationsByPayable,developmentServiceIds);
       if (invoiceContract) {
@@ -854,7 +866,8 @@ export async function loadProjectForecast({
   const openPurchaseOrders: OpenPurchaseOrder[] = purchaseOrderResult.openOrders;
 
   const input = {
-    incompleteData: errors.length > 0,
+    incompleteData,
+    incompleteServices,
     asOfDate,
     defaultPaymentDays: number(project?.forecast_default_payment_days ?? 30),
     workOnSaturday: baseline.work_on_saturday,

@@ -164,6 +164,7 @@ export function splitToCommit(input: {
 
 export function buildUnifiedForecast(input: {
   incompleteData?: boolean;
+  incompleteServices?: ReadonlySet<string>;
   asOfDate: string;
   defaultPaymentDays?: number;
   /** Dias entre o uso do material no cronograma e o pagamento (padrão 30: pago 30 dias após o uso). */
