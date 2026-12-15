@@ -3,6 +3,7 @@ type Monthly = Pick<ForecastMonth, "key" | "actual" | "committed" | "toCommit" |
 export type ScheduleSummary = {
   asOf: string;
   totals: UnifiedForecastResult["totals"];
+  totalDelta: number;
   defaultDays: number;
   warnings: string[];
   months: (Monthly & { previous: number; delta: number; engineeringProjected: number })[];

@@ -198,7 +198,7 @@ export function ScheduleBoard(grid: BoardProps) {
       center.current = null;
     }
   }, [scale, px, width, label]);
-  const firstServiceDate = service ? groups.reduce((min, g) => Math.min(min, day(g.items[0].planned_start)), Infinity) : null;
+  const firstServiceDate = service || (query.trim() && count === 1) ? groups.reduce((min, g) => Math.min(min, day(g.items[0].planned_start)), Infinity) : null;
   useEffect(() => {
     if (shell.current && firstServiceDate && Number.isFinite(firstServiceDate)) {
       shell.current.scrollLeft = (firstServiceDate - start) * px - 42;
@@ -279,7 +279,7 @@ export function ScheduleBoard(grid: BoardProps) {
       {!balance && <button type="button" onClick={() => { expand(!all); setExpanded(new Set()); }}>{all ? "Recolher tudo" : "Expandir tudo"}</button>}
       <button type="button" aria-pressed={financial} onClick={() => showFinancial(!financial)}>R$ por mês</button>
       {execution && <label className="sb-check"><input type="checkbox" checked={baseVisible} onChange={e => compare(e.target.checked)} />Comparar base</label>}
-      <span role="status">{message || `${count} de ${activities.length} atividades`}</span>
+      <span role="status">{message || `${count.toLocaleString("pt-BR")} de ${activities.length.toLocaleString("pt-BR")} atividades`}</span>
     </div>
     <div className="prevision-print-title">{projectName} · {base.code} · {balance ? "Linha de balanço" : "Cronograma"}</div>
     <div className="sb-scroll prevision-gantt-shell" ref={shell} tabIndex={0} aria-label="Linha do tempo">
