@@ -12,6 +12,8 @@ type Measurement = {
 };
 type Base = { id: string; status: string; work_on_saturday: boolean };
 
+export const replanNote = "Reprogramação pelo cronograma. Avanço e custos preservados.";
+
 export function scheduleToday() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
@@ -70,6 +72,7 @@ export async function loadScheduleData(db: Database, company: string, project: s
     const start = m.current_start, finish = m.current_finish;
     return {
       ...a, locked, progress: Number(m.progress_percent), measuredToday: m.measurement_date === today,
+      batchReplan: m.measurement_date === today && m.notes === replanNote,
       baseStart: a.planned_start, baseFinish: a.planned_finish, baseDuration: a.duration_days,
       planned_start: start, planned_finish: finish,
       duration_days: workdayCount(start, finish, base.work_on_saturday, exceptions),

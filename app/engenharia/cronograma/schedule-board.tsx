@@ -6,11 +6,13 @@ import type { CalendarMode } from "./schedule-calendar";
 import { workdayCount, type CalendarException } from "./schedule-cascade.mjs";
 import { normalizeServiceText, serviceVisual } from "./schedule-visual";
 import { planMove, type ScheduleMove } from "./schedule-plan";
-import { dateBR, ScheduleReview, ForecastBand } from "./schedule-review";
+import { frontOf, groupBars, type Bar, type Level } from "./schedule-groups.mjs";
+import { dateBR, ScheduleReview, StageReview, ForecastBand } from "./schedule-review";
 
 export type BoardProps = {
   base: ScheduleWorkbenchBaseline; activities: Task[]; dependencies: ScheduleWorkbenchDependency[];
   services: ScheduleServiceOption[]; locations: ScheduleLocationOption[]; exceptions: CalendarException[];
+  level: Level; setLevel: (level: Level) => void;
   calendarMode: CalendarMode;
   version: string; today: string; projectName: string; canMove: boolean; canManage: boolean;
   pickMonth: (value: string) => void;
@@ -22,7 +24,20 @@ const iso = (index: number) => new Date(index * 86400000).toISOString().slice(0,
 const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 const scales = { Obra: 0, Mês: 3.6, Semana: 9, Dia: 30 };
 type Scale = keyof typeof scales;
-type Group = { key: string; label: string; items: Task[] };
+type Group = { key: string; label: string; items: Bar[] };
+type Editor = { bar: Bar; initial: ScheduleMove; parent?: Editor };
+function movable(task: Bar) {
+  return !task.locked && !(task.level === "stage" && task.members.length > 1);
+}
+function barVisual(task: Bar, service?: ScheduleServiceOption) {
+  const original = serviceVisual(service, task.name);
+  return task.color ? { color: task.color, abbreviation: task.tag, textColor: "#142e32" }
+    : { ...original, abbreviation: original.abbreviation.slice(0, 4) };
+}
+function requestFor(task: Bar): ScheduleMove {
+  return { movedId: task.id, newStart: task.planned_start, newDuration: task.duration_days, cascade: true,
+    memberIds: task.members.length > 1 ? task.members.map(m=>m.id) : undefined };
+}
 type Drag = { id: string; x: number; scroll: number; delta: number; resize: boolean; pointer: number };
 const loose = "__general__";
 
@@ -92,9 +107,9 @@ function layout(groups: Group[], expanded: Set<string>, all: boolean, balance: b
   return { rows, height };
 }
 
-function dateMove(task: Task, drag: Drag, grid: BoardProps): ScheduleMove {
+function dateMove(task: Bar, drag: Drag, grid: BoardProps): ScheduleMove {
   return {
-    movedId: task.id, cascade: true,
+    ...requestFor(task),
     newStart: drag.resize ? task.planned_start : iso(day(task.planned_start) + drag.delta),
     newDuration: drag.resize && drag.delta
       ? workdayCount(task.planned_start, iso(day(task.planned_finish) + drag.delta), grid.base.work_on_saturday, grid.exceptions)
@@ -103,7 +118,7 @@ function dateMove(task: Task, drag: Drag, grid: BoardProps): ScheduleMove {
 }
 
 export function ScheduleBoard(grid: BoardProps) {
-  const { projectName, base, activities, today, locations, services, balance, canMove, service, setService } = grid;
+  const { projectName, base, level, setLevel, activities, today, locations, services, balance, canMove, service, setService } = grid;
   const [query, setQuery] = useState("");
   const [grouping, groupBy] = useState(activities.some(a => a.location_id) ? "location" : "service");
   const [all, expand] = useState(!!service);
@@ -112,9 +127,10 @@ export function ScheduleBoard(grid: BoardProps) {
   const [wide, setWide] = useState(false);
   const [financial, showFinancial] = useState(false);
   const [baseVisible, compare] = useState(true);
+  const [family, setFamily] = useState("");
   const [focus, setFocus] = useState("all");
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [edit, setEdit] = useState<ScheduleMove | null>(null);
+  const [edit, setEdit] = useState<Editor | null>(null);
   const [message, setMessage] = useState("");
   const [width, setWidth] = useState(900);
   const shell = useRef<HTMLDivElement>(null);
@@ -133,36 +149,56 @@ export function ScheduleBoard(grid: BoardProps) {
   const x = (value: string) => (day(value) - start) * px;
   const changed = (a: Task) => a.baseStart && (a.baseStart !== a.planned_start || a.baseFinish !== a.planned_finish);
 
-  const groups = useMemo(() => {
+  const { groups, legend, visibleCount, barsById } = useMemo(() => {
     const map = new Map<string, Group>();
     const search = normalizeServiceText(query);
+    const legend = new Map<string, { name: string; color: string; abbreviation: string }>();
+    const barsById = new Map<string, Bar>();
     const options = byLocation ? locations : services;
     for (const option of options) {
-      map.set(option.id, { key: option.id, label: `${option.code} · ${"name" in option ? option.name : option.description}`, items: [] });
+      const name = "name" in option ? option.name : option.description;
+      map.set(option.id, { key: option.id, label: name || option.code, items: [] });
     }
     map.set(loose, { key: loose, label: byLocation ? "Geral da obra" : "Sem serviço ativo", items: [] });
+    const visible: Task[] = [];
     for (const a of activities) {
       if (service && a.service_id !== service) continue;
       if (focus === "active" && !(a.planned_start <= today && a.planned_finish >= today && Number(a.progress || 0) < 100)) continue;
       if (focus === "pending" && a.planning_status === "approved") continue;
       if (focus === "moved" && !changed(a)) continue;
       if (focus === "unlinked" && a.service_id) continue;
-      const s = serviceMap.get(a.service_id ?? ""), l = locationMap.get(a.location_id ?? "");
-      if (search && !normalizeServiceText([a.code, a.name, s?.code, s?.description, l?.code, l?.name].join(" ")).includes(search)) continue;
-      const target = (byLocation ? a.location_id : a.service_id) ?? loose;
-      (map.get(target) ?? map.get(loose)!).items.push(a);
+      if (search) {
+        const s = serviceMap.get(a.service_id ?? ""), l = locationMap.get(a.location_id ?? "");
+        if (!normalizeServiceText([a.code, a.name, frontOf(a).label, s?.code, s?.description, l?.code, l?.name].join(" ")).includes(search)) continue;
+      }
+      visible.push(a);
+    }
+    let visibleCount = 0;
+    // A opção "Por serviço" mantém serviços distintos em linhas próprias.
+    const mode = byLocation ? level : "service";
+    for (const task of groupBars(visible, mode)) {
+      const info = serviceMap.get(task.service_id ?? "");
+      if (task.series) {
+        const visual = barVisual(task, info);
+        const name = mode === "service" ? info?.description ?? task.name : task.label;
+        legend.set(task.series, { name, color: visual.color, abbreviation: visual.abbreviation });
+      }
+      if (family && byLocation && task.series !== family) continue;
+      const target = (byLocation ? task.location_id : task.service_id) ?? loose;
+      (map.get(target) ?? map.get(loose)!).items.push(task);
+      barsById.set(task.id, task);
+      visibleCount += task.members.length;
     }
     const rows = [...map.values()].filter(g => g.items.length);
-    for (const row of rows) row.items.sort((a, b) => a.planned_start.localeCompare(b.planned_start) || a.sort_order - b.sort_order);
-    return balance ? rows.reverse() : rows;
-  }, [activities, balance, byLocation, query, focus, locations, services, serviceMap, locationMap, service, today]);
+    return { groups: balance ? rows.reverse() : rows, legend, visibleCount, barsById };
+  }, [activities, balance, byLocation, query, focus, locations, services, serviceMap, locationMap, service, today, level, family]);
   const { rows, height } = useMemo(() => layout(groups, expanded, all, balance, start, px), [groups, expanded, all, balance, start, px]);
   const count = groups.reduce((n, g) => n + g.items.length, 0);
   const lines = useMemo(() => {
     const lines = new Map<string, string[]>();
     if (!balance) return lines;
     for (const row of rows) for (const bar of row.bars) {
-      const id = bar.task.service_id;
+      const id = bar.task.series;
       if (!id || !bar.task.location_id) continue;
       const points = lines.get(id) ?? [];
       points.push(`${bar.left},${bar.center}`);
@@ -198,7 +234,7 @@ export function ScheduleBoard(grid: BoardProps) {
       center.current = null;
     }
   }, [scale, px, width, label]);
-  const firstServiceDate = service || (query.trim() && count === 1) ? groups.reduce((min, g) => Math.min(min, day(g.items[0].planned_start)), Infinity) : null;
+  const firstServiceDate = service || family || (query.trim() && count === 1) ? groups.reduce((min, g) => Math.min(min, day(g.items[0].planned_start)), Infinity) : null;
   useEffect(() => {
     if (shell.current && firstServiceDate && Number.isFinite(firstServiceDate)) {
       shell.current.scrollLeft = (firstServiceDate - start) * px - 42;
@@ -206,18 +242,18 @@ export function ScheduleBoard(grid: BoardProps) {
     }
   }, [firstServiceDate, start, px]);
 
-  const dragging = drag && activities.find(a => a.id === drag.id);
+  const dragging = drag && barsById.get(drag.id);
   const preview = useMemo(() => drag?.delta && dragging ? planMove(grid, base, dateMove(dragging, drag, grid)) : null,
     [drag, dragging, base, grid]);
   const ghosts = new Map(preview?.changes.map(item => [item.id, item]));
   const live = drag && ghosts.get(drag.id);
 
-  function open(task: Task) {
+  function open(bar: Bar, parent?: Editor) {
     setMessage("");
-    setEdit({ movedId: task.id, newStart: task.planned_start, newDuration: task.duration_days, cascade: true });
+    setEdit({ bar, initial: requestFor(bar), parent });
   }
-  function begin(e: PointerEvent<HTMLButtonElement>, task: Task) {
-    if (!canMove || task.locked || !e.isPrimary || e.button !== 0) return;
+  function begin(e: PointerEvent<HTMLButtonElement>, task: Bar) {
+    if (!canMove || !movable(task) || !e.isPrimary || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDrag({ id: task.id, x: e.clientX, scroll: shell.current!.scrollLeft, delta: 0,
       resize: (e.target as HTMLElement).dataset.resize === "true", pointer: e.pointerId });
@@ -232,10 +268,10 @@ export function ScheduleBoard(grid: BoardProps) {
     const delta = Math.abs(distance) < 4 ? 0 : Math.round(distance / px);
     if (delta !== drag.delta) setDrag({ ...drag, delta });
   }
-  function release(e: PointerEvent<HTMLButtonElement>, task: Task) {
+  function release(e: PointerEvent<HTMLButtonElement>, task: Bar) {
     if (!drag || drag.id !== task.id || drag.pointer !== e.pointerId) return;
     setDrag(null);
-    if (drag.delta) setEdit(dateMove(task, drag, grid));
+    if (drag.delta) setEdit({ bar: task, initial: dateMove(task, drag, grid) });
     else open(task);
   }
   function toggle(key: string) {
@@ -243,21 +279,26 @@ export function ScheduleBoard(grid: BoardProps) {
     if (next.has(key)) next.delete(key); else next.add(key);
     setExpanded(next);
   }
-  function reset() { setQuery(""); setService(""); setFocus("all"); }
+  function reset() { setFamily(""); setQuery(""); setService(""); setFocus("all"); }
   const todayX = x(today);
-  const filled = !!(query || service || focus !== "all");
+  const filled = !!(family || query || service || focus !== "all");
   return <section className={`sb-board${wide ? " sb-wide" : ""}`} aria-label={balance ? "Linha de balanço" : "Gantt"}>
     <div className="sb-tools">
-      <input type="search" placeholder="Buscar atividade, serviço ou local" aria-label="Buscar no cronograma" value={query} onChange={e => setQuery(e.target.value)} />
-      {!balance && <select aria-label="Agrupar por" value={grouping} onChange={e => { groupBy(e.target.value); setExpanded(new Set()); }}>
+      {byLocation && <div className="sb-levels" role="group" aria-label="Detalhamento do cronograma">
+        {(["stage", "front", "service"] as const).map((mode,i)=>
+          <button key={mode} type="button" aria-pressed={level === mode}
+            onClick={() => { setLevel(mode); setFamily(""); }}>{["Etapa","Frentes","Serviços"][i]}</button>)}
+      </div>}
+      <input type="search" placeholder="Buscar atividade, serviço ou local" aria-label="Buscar no cronograma" value={query} onChange={e => { setFamily(""); setQuery(e.target.value); }} />
+      {!balance && <select aria-label="Agrupar por" value={grouping} onChange={e => { groupBy(e.target.value); setFamily(""); setExpanded(new Set()); }}>
         <option value="location">Por pavimento</option><option value="service">Por serviço</option>
       </select>}
-      <select aria-label="Filtrar serviço" value={service} onChange={e => setService(e.target.value)}>
+      <select aria-label="Filtrar serviço" value={service} onChange={e => { setFamily(""); setService(e.target.value); }}>
         <option value="">Todos os serviços</option>
         {services.filter(s => scheduled.has(s.id)).map(s => <option key={s.id} value={s.id}>{s.code} · {s.description}</option>)}
         {service && !serviceMap.has(service) && <option value={service}>Serviço selecionado</option>}
       </select>
-      <select aria-label="Filtrar situação" value={focus} onChange={e => setFocus(e.target.value)}>
+      <select aria-label="Filtrar situação" value={focus} onChange={e => { setFamily(""); setFocus(e.target.value); }}>
         <option value="all">Todas as atividades</option><option value="active">Em curso hoje</option>
         {execution ? <option value="moved">Reprogramadas</option> : <option value="pending">A revisar</option>}
         <option value="unlinked">Sem serviço</option>
@@ -279,7 +320,8 @@ export function ScheduleBoard(grid: BoardProps) {
       {!balance && <button type="button" onClick={() => { expand(!all); setExpanded(new Set()); }}>{all ? "Recolher tudo" : "Expandir tudo"}</button>}
       <button type="button" aria-pressed={financial} onClick={() => showFinancial(!financial)}>R$ por mês</button>
       {execution && <label className="sb-check"><input type="checkbox" checked={baseVisible} onChange={e => compare(e.target.checked)} />Comparar base</label>}
-      <span role="status">{message || `${count.toLocaleString("pt-BR")} de ${activities.length.toLocaleString("pt-BR")} atividades`}</span>
+      {family && <button type="button" onClick={() => setFamily("")}>{legend.get(family)?.name ?? "Filtro"} ×</button>}
+      <span role="status">{message || `${count.toLocaleString("pt-BR")} ${count === 1 ? "barra" : "barras"} · ${visibleCount.toLocaleString("pt-BR")} de ${activities.length.toLocaleString("pt-BR")} atividades`}</span>
     </div>
     <div className="prevision-print-title">{projectName} · {base.code} · {balance ? "Linha de balanço" : "Cronograma"}</div>
     <div className="sb-scroll prevision-gantt-shell" ref={shell} tabIndex={0} aria-label="Linha do tempo">
@@ -301,32 +343,33 @@ export function ScheduleBoard(grid: BoardProps) {
               .map(e => <i className={e.exception_type} key={e.exception_date} title={e.name} style={{ left: x(e.exception_date), width: px }} />)}
             {balance && <svg width={chartWidth} height={height} aria-hidden="true">
               {[...lines].map(([id, points]) => <polyline key={id} points={points.join(" ")} fill="none"
-                stroke={serviceVisual(serviceMap.get(id)).color} strokeWidth={service ? 3 : 1.6} opacity={service ? 1 : 0.6} />)}
+                stroke={legend.get(id)?.color} strokeWidth={service || family ? 3 : 1.6} opacity={service || family ? 1 : 0.65} />)}
             </svg>}
           </div>
           {rows.map(row => <div className="sb-row" key={row.key} style={{ height: row.size }}>
             <div className="sb-label">
               <button type="button" className="sb-group" style={{ height: row.open ? 34 : row.size - 1 }}
                 onClick={() => balance ? setQuery(row.key === loose ? "" : (locationMap.get(row.key)?.name ?? "")) : toggle(row.key)}
-                title={row.label} aria-expanded={balance ? undefined : row.open}>
+                title={row.label + " · " + row.items.length + " barras"} aria-expanded={balance ? undefined : row.open}>
                 {!balance && <b>{row.open ? "−" : "+"}</b>}<strong>{row.label}</strong><small>{row.items.length}</small>
               </button>
-              {row.open && row.items.map(a => <button className="sb-task" type="button" key={a.id} title={`${a.code} · ${a.name} · ${money(a.planned_cost)}`}
+              {row.open && row.items.map(a => <button className="sb-task" type="button" key={a.id} title={`${a.name} · ${a.members.length} serviço(s) · ${money(a.planned_cost)}`}
                 onClick={() => open(a)}>
-                <strong>{byLocation ? a.name : locationMap.get(a.location_id ?? "")?.name ?? a.name}</strong>
-                <small>{dateBR(a.planned_start).slice(0, 5)} – {dateBR(a.planned_finish).slice(0, 5)}{grid.calendarMode !== "unavailable" && ` · ${a.duration_days}d`}
+                <strong>{byLocation ? a.name : locationMap.get(a.location_id ?? "")?.name ?? a.name}{a.members.length > 1 && ` · ${a.members.length}`}</strong>
+                <small>{dateBR(a.planned_start).slice(0, 5)} – {dateBR(a.planned_finish).slice(0, 5)}{grid.calendarMode !== "unavailable" && a.level !== "stage" && ` · ${a.duration_days}d`}
                   {label > 210 && ` · ${money(a.planned_cost)}`}</small>
               </button>)}
             </div>
             <div className="sb-bars">
               {row.bars.map(({ task, left, width: w, top }) => {
                 const info = serviceMap.get(task.service_id ?? "");
-                const visual = serviceVisual(info, task.name);
+                const visual = barVisual(task, info);
                 const ghost = ghosts.get(task.id);
                 const a = ghost?.plannedStart ?? task.planned_start, b = ghost?.plannedFinish ?? task.planned_finish;
                 const barWidth = ghost ? Math.max(10, x(b) - x(a) + px) : w;
-                const title = `${task.code} · ${task.name} · ${dateBR(a)} a ${dateBR(b)} · ${money(task.planned_cost)}`;
-                const editable = canMove && !task.locked;
+                const many = task.members.length > 1;
+                const title = `${many ? task.tag : task.code} · ${task.name}${many ? ` · ${task.members.length} serviços · ${task.done} concluídos` : ""} · ${dateBR(a)} a ${dateBR(b)} · ${money(task.planned_cost)}`;
+                const editable = canMove && movable(task);
                 return <div key={task.id}>
                   {execution && baseVisible && <i className="sb-baseline" style={{
                     left: x(task.baseStart ?? task.planned_start), top: top + 23,
@@ -334,12 +377,13 @@ export function ScheduleBoard(grid: BoardProps) {
                   }} />}
                   {ghost && <i className="sb-origin" style={{ left, top, width: w }} />}
                   <button type="button" title={title} aria-label={title} data-movable={editable}
-                    className={`sb-bar${ghost ? " sb-ghost" : ""}`}
+                    className={`sb-bar${ghost ? " sb-ghost" : ""}`} data-size={task.members.length}
                     style={{ top, left: ghost ? x(a) : left, width: barWidth, backgroundColor: visual.color, color: visual.textColor }}
                     onPointerDown={e => begin(e, task)} onPointerMove={move} onPointerUp={e => release(e, task)}
                     onPointerCancel={() => setDrag(null)} onLostPointerCapture={() => setDrag(null)}
                     onClick={e => { if (!editable || e.detail === 0) open(task); }}>
-                    {barWidth > 27 && <span>{visual.abbreviation}{grid.calendarMode !== "unavailable" && barWidth > 130 && ` · ${task.duration_days}d`}</span>}
+                    {barWidth > 25 && <span>{barWidth > 108 && task.color && task.label.length * 6.5 + 38 < barWidth ? task.label : visual.abbreviation.slice(0, Math.max(2, Math.floor((barWidth-7)/7)))}
+                      {many && barWidth > 52 ? ` · ${task.members.length}` : !many && grid.calendarMode !== "unavailable" && barWidth > 130 ? ` · ${task.duration_days}d` : ""}</span>}
                     {execution && Number(task.progress) > 0 && <i style={{ width: `${task.progress}%` }} />}
                     {editable && barWidth > 32 && <b data-resize="true" title="Arraste para alterar a duração" />}
                   </button>
@@ -355,18 +399,24 @@ export function ScheduleBoard(grid: BoardProps) {
     </div>
     <div className="sb-caption">
       {live ? <strong>{dragging?.code} · {dateBR(live.plannedStart)} a {dateBR(live.plannedFinish)} · {preview?.changes.length} afetada(s)</strong>
-        : <span>{canMove ? "Arraste a barra para mover ou a borda direita para ajustar a duração. Clique para conferir as datas." : "Clique em uma atividade para consultar os detalhes."}</span>}
+        : <span>{level === "stage" && byLocation ? "Clique na etapa para abrir suas frentes e serviços." : canMove ? "Arraste a barra ou ajuste a borda direita. Clique para conferir serviços, datas e impacto financeiro." : "Clique em uma atividade para consultar os detalhes."}</span>}
       {execution && baseVisible && <span><i /> Base aprovada</span>}
     </div>
     <div className="sb-legend">
-      {services.filter(s => scheduled.has(s.id)).map(s => {
-        const v = serviceVisual(s);
-        return <button key={s.id} type="button" aria-pressed={service === s.id} onClick={() => setService(service === s.id ? "" : s.id)}>
-          <i style={{ background: v.color }} /><b>{v.abbreviation}</b> {s.description}
+      {[...legend].map(([id, v]) => {
+        const individual = !byLocation || level === "service";
+        const active = individual ? service === id : family === id;
+        return <button key={id} type="button" aria-pressed={active}
+          onClick={() => individual ? setService(active ? "" : id) : setFamily(active ? "" : id)}>
+          <i style={{ background: v.color }} /><b>{v.abbreviation}</b> {v.name}
         </button>;
       })}
     </div>
-    {edit && <ScheduleReview grid={grid} initial={edit} close={() => setEdit(null)}
-      saved={() => { setEdit(null); setMessage("Datas salvas"); window.setTimeout(() => setMessage(""), 3000); }} />}
+    {edit && (edit.bar.level === "stage" && edit.bar.members.length > 1
+      ? <StageReview bar={edit.bar} grid={grid} close={() => setEdit(null)} open={bar => open(bar,edit)} />
+      : <ScheduleReview key={edit.bar.level + edit.bar.id} grid={grid} initial={edit.initial} bar={edit.bar}
+          open={bar => open(bar,edit)} back={edit.parent ? () => setEdit(edit.parent!) : undefined}
+          close={() => setEdit(null)}
+          saved={() => { setEdit(null); setMessage("Datas salvas"); window.setTimeout(() => setMessage(""), 3000); }} />)}
   </section>;
 }

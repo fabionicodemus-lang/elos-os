@@ -35,6 +35,7 @@ export function rescheduleFromMove(input: {
   activities: CascadeActivity[];
   dependencies?: CascadeDependency[];
   movedId: string;
+  memberIds?: string[];
   newStart: string;
   newDuration?: number;
   exceptions?: CalendarException[];

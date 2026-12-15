@@ -112,7 +112,7 @@ function linkedPairs(activities) {
 }
 
 export function rescheduleFromMove({
-  activities, dependencies = [], movedId, newStart, newDuration, workOnSaturday = false,
+  activities, dependencies = [], movedId, memberIds, newStart, newDuration, workOnSaturday = false,
   exceptions = [], cascade = true,
 }) {
   const working = workCalendar(Boolean(workOnSaturday), exceptions);
@@ -135,7 +135,11 @@ export function rescheduleFromMove({
       affected.add(peer);
     }
   }
-  place(movedId, shiftWorkdays(parseDate(newStart), 0, working), newDuration ?? moved.duration);
+  // Instale todas as âncoras antes de visitar a rede. Uma sucessora compartilhada
+  // enxerga o novo período de todas as predecessoras na mesma passagem.
+  const start = shiftWorkdays(parseDate(newStart), 0, working);
+  for (const id of memberIds ?? [movedId]) place(id, start, newDuration ?? moved.duration);
+  const anchors = new Set(affected);
 
   if (cascade) {
     const nodes = [...state.keys()];
@@ -144,7 +148,7 @@ export function rescheduleFromMove({
       if (state.has(dep.predecessor_id)) incoming.get(dep.successor_id)?.push(dep);
     }
     for (const id of topoOrder(nodes, dependencies)) {
-      if (id === movedId || id === pairs.get(movedId)) continue;
+      if (anchors.has(id)) continue;
       const node = state.get(id);
       const deps = incoming.get(id);
       // Não recalcular datas históricas de ramos independentes ou sem deslocamento.
