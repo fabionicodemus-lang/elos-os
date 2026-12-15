@@ -3,7 +3,7 @@ import { loadTitlePaymentHistory } from "@/lib/finance/payment-history";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { assignActivityCosts } from "@/app/engenharia/curvas/curve-calculations.mjs";
 import { buildUnifiedForecast, type UnifiedForecastResult } from "./engine.mjs";
-import { contractRemainder, manualContractForTitle } from "./contract-balances";
+import { contractRemainder, importedEstimateReview, type ImportedEstimateReview, manualContractForTitle } from "./contract-balances";
 import { buildPurchaseOrderCommitments } from "./purchase-orders.mjs";
 
 const BUDGET_WITHOUT_SERVICE_ID = "__budget_without_service__";
@@ -121,6 +121,7 @@ type ContractMeasurementItem = {
 };
 
 type Payable = {
+  document: string | null;
   id: string;
   status: "open" | "paid" | "cancelled";
   due_date: string;
@@ -135,6 +136,7 @@ type Payable = {
 };
 
 type ManualInvoice = {
+  document_number: string | null;
   id: string;
   status: string;
   supplier_id: string | null;
@@ -227,6 +229,7 @@ export type ProjectForecastContext = {
   serviceFinancialModes: Map<string, ServiceFinancialMode>;
   /** Pedidos de compra emitidos, ainda sem nota, que entraram no comprometido. */
   openPurchaseOrders: OpenPurchaseOrder[];
+  importedReviews: ImportedEstimateReview[];
   forecast: UnifiedForecastResult | null;
   scenario?: UnifiedForecastResult;
   errors: string[];
@@ -367,6 +370,7 @@ export async function loadProjectForecast({
       assignedCosts: new Map(),
       serviceFinancialModes: new Map(),
       openPurchaseOrders: [],
+      importedReviews: [],
       forecast: null,
       errors: [],
     };
@@ -412,6 +416,7 @@ export async function loadProjectForecast({
       assignedCosts: new Map(),
       serviceFinancialModes: new Map(),
       openPurchaseOrders: [],
+      importedReviews: [],
       forecast: null,
       errors,
     };
@@ -452,6 +457,7 @@ export async function loadProjectForecast({
         .eq("baseline_id", baseline.id)
         .eq("record_status", "active")
         .order("planned_start")
+        .order("id")
         .range(from, to);
       return { data: (data ?? []) as Activity[], error };
     }),
@@ -466,6 +472,7 @@ export async function loadProjectForecast({
         .lte("measurement_date", asOfDate)
         .order("measurement_date")
         .order("created_at")
+        .order("id")
         .range(from, to);
       return { data: (data ?? []) as ProgressMeasurement[], error };
     }),
@@ -519,7 +526,7 @@ export async function loadProjectForecast({
     fetchAllRows<Payable>(async (from, to) => {
       const { data, error } = await supabase
         .from("payables")
-        .select("id, status, due_date, amount, adjusted_amount, paid_at, paid_amount, source_system, source_id, supplier_id, created_at")
+        .select("id, document, status, due_date, amount, adjusted_amount, paid_at, paid_amount, source_system, source_id, supplier_id, created_at")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
         .order("id")
@@ -548,7 +555,7 @@ export async function loadProjectForecast({
     fetchAllRows<ManualInvoice>(async (from, to) => {
       const { data, error } = await supabase
         .from("finance_manual_invoices")
-        .select("id, document_type, status, supplier_id, contract_id, measurement_id")
+        .select("id, document_number, document_type, status, supplier_id, contract_id, measurement_id")
         .eq("company_id", companyId)
         .eq("project_id", projectId)
         .order("id")
@@ -731,6 +738,7 @@ export async function loadProjectForecast({
   }
   const actualPayments: AllocatedFinancialSource[] = [];
   const openPayables: AllocatedFinancialSource[] = [];
+  const importedReviews = importedEstimateReview(manualInvoicesResult.data);
   const contractPayables = new Set<string>();
   for (const payable of payablesResult.data) {
     const measurement = measurementFromPayable(payable, measurementByPayableId, measurementBySourceId);
@@ -754,7 +762,10 @@ export async function loadProjectForecast({
         }
       }
       if (event.situation === "realized") actualPayments.push(...allocated.map(source => ({...source,kind,id:`${source.id}:${event.id}`,paidAt:event.date})));
-      else openPayables.push(...allocated.map(source => ({...source,kind,dueDate:event.date})));
+      else {
+        importedReviews.add(payable, allocated.reduce((sum, part) => sum + part.amount, 0));
+        openPayables.push(...allocated.map(source => ({...source,kind,dueDate:event.date})));
+      }
     }
   }
 
@@ -843,6 +854,7 @@ export async function loadProjectForecast({
   const openPurchaseOrders: OpenPurchaseOrder[] = purchaseOrderResult.openOrders;
 
   const input = {
+    incompleteData: errors.length > 0,
     asOfDate,
     defaultPaymentDays: number(project?.forecast_default_payment_days ?? 30),
     workOnSaturday: baseline.work_on_saturday,
@@ -876,6 +888,7 @@ export async function loadProjectForecast({
     assignedCosts,
     serviceFinancialModes,
     openPurchaseOrders,
+    importedReviews: importedReviews.rows(),
     forecast,
     errors,
   };

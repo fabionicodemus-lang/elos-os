@@ -1,3 +1,4 @@
+import { ForecastReview } from "@/components/forecast-review";
 import { ScheduleForecast } from "@/components/schedule-forecast";
 import { summarizeForecast } from "@/lib/forecast/schedule-summary.mjs";
 import Link from "next/link";
@@ -115,10 +116,12 @@ export default async function ForecastByServicePage({
             <article><span>Orçamento</span><strong>{money(forecast.totals.budget)}</strong><small>revisão vinculada à linha de base</small></article>
             <article className="actual"><span>Realizado</span><strong>{money(forecast.totals.actual)}</strong><small>pagamentos efetuados</small></article>
             <article className="committed"><span>Comprometido</span><strong>{money(forecast.totals.committed)}</strong><small>{money(forecast.totals.committedPayable)} já em payables · {money(forecast.totals.committedFuture)} ainda não faturado</small></article>
-            <article className="to-commit"><span>A comprometer</span><strong>{money(forecast.totals.toCommit)}</strong><small>orçamento menos realizado e comprometido</small></article>
+            <article className="to-commit"><span>A comprometer</span><strong>{money(forecast.totals.toCommit)}</strong><small>saldo ainda previsto para compra ou contratação</small></article>
             <article><span>Custo final projetado</span><strong>{money(forecast.totals.projectedCost)}</strong><small>soma das três camadas</small></article>
             <article className={forecast.totals.deviation > 0 ? "danger" : "ok"}><span>Desvio projetado</span><strong>{forecast.totals.deviation >= 0 ? "+" : ""}{money(forecast.totals.deviation)}</strong><small>{percent(forecast.totals.deviationPercent)} contra o orçamento</small></article>
           </section>
+
+          <ForecastReview projects={[{ id: projectId ?? "", name: projectLabel, forecast, baselineId: context.baseline.id }]} />
 
           <section className="forecast-formula-panel">
             <div><span>Regra anti-dupla-contagem</span><h2>O valor migra entre camadas; nunca é somado duas vezes</h2></div>
@@ -179,7 +182,7 @@ export default async function ForecastByServicePage({
                       <td>{money(service.budgetAmount)}</td>
                       <td>{money(service.actual)}</td>
                       <td>{money(service.committed)}</td>
-                      <td>{money(service.toCommit)}</td>
+                      <td>{money(service.toCommit)}{service.reviewBalance > 0 && <small>{money(service.reviewBalance)} a conferir</small>}</td>
                       <td><strong>{money(service.projectedCost)}</strong></td>
                       <td><strong className={service.deviation > 0 ? "forecast-danger" : service.deviation < 0 ? "forecast-positive" : ""}>{service.deviation >= 0 ? "+" : ""}{money(service.deviation)}</strong><small>{percent(service.deviationPercent)}</small></td>
                     </tr>

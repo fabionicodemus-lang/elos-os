@@ -1,3 +1,5 @@
+import { ForecastReview } from "@/components/forecast-review";
+import type { ImportedEstimateReview } from "@/lib/forecast/contract-balances";
 import Link from "next/link";
 import "../../outflow-forecast.css";
 import { AppShell } from "@/components/app-shell";
@@ -80,13 +82,15 @@ export default async function OutflowForecastPage({
   const projects = (projectRows ?? []) as ProjectRow[];
 
   // Uma obra por vez, para não carregar todas as bases ao mesmo tempo na memória.
-  const loaded: Array<{ id: string; name: string; forecast: UnifiedForecastResult | null; openPurchaseOrders: OpenPurchaseOrder[]; errors: string[] }> = [];
+  const loaded: Array<{ id: string; name: string; forecast: UnifiedForecastResult | null; openPurchaseOrders: OpenPurchaseOrder[]; importedReviews: ImportedEstimateReview[]; baselineId?: string; errors: string[] }> = [];
   for (const project of projects) {
     const context = await loadProjectForecast({ supabase, companyId, projectId: project.id, asOfDate });
     loaded.push({
       id: project.id,
       name: project.name,
       forecast: context.forecast,
+      baselineId: context.baseline?.id,
+      importedReviews: context.importedReviews,
       openPurchaseOrders: context.openPurchaseOrders,
       errors: context.errors.length ? [`Parte da base não carregou (${context.errors.length} aviso(s)); os valores podem estar incompletos.`] : [],
     });
@@ -160,6 +164,8 @@ export default async function OutflowForecastPage({
               <small>{outflow.cost.deviation >= 0 ? "+" : ""}{outflow.cost.deviationPercent.toFixed(1).replace(".", ",")}% sobre o orçamento de {compactMoney(outflow.cost.budget)}</small>
             </article>
           </section>
+
+          <ForecastReview projects={loaded} allProjects={allProjects} />
 
           {hasOverdue || outflow.warnings.length ? (
             <section className="outflow-alerts">
@@ -275,6 +281,7 @@ export default async function OutflowForecastPage({
               <li><b>Já lançado:</b> títulos em aberto no contas a pagar, no vencimento. Vencido e não pago entra no mês atual.</li>
               <li><b>Sem nota:</b> saldo dos pedidos e contratos. Em cada serviço do contrato, o sistema desconta pagamentos e parcelas em aberto vinculados por medição ou nota. O saldo medido sem cobertura segue o prazo contratual. O restante segue o cronograma. Valores vencidos entram no mês atual.</li>
               <li><b>Falta comprar e falta contratar:</b> o que ainda não foi comprado nem contratado = orçamento − já pago − comprometido, por serviço. A divisão segue o orçamento (material × mão de obra/empreitada) e as datas seguem o cronograma: material 30 dias após o uso e mão de obra 30 dias após a execução.</li>
+              <li>Em serviços concluídos pelo cronograma, o saldo do orçamento sem compromissos vai para conferência. A previsão mantém as parcelas, os pedidos, os contratos e os prazos fixos.</li>
               <li>Um valor nunca aparece duas vezes: quando a compra é feita ele passa de “falta comprar” para “sem nota”; quando a nota é lançada, para “já lançado”.</li>
             </ul>
           </section>

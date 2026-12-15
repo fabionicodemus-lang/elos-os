@@ -104,3 +104,20 @@ test("parcela já ligada a contrato não liquida pedido de compra do mesmo forne
   assert.equal((await simulate({ order: true })).totals.noInvoice, 50);
   assert.equal((await simulate({ note: { ...invoice, status: "cancelled" } })).totals.noInvoice, 100);
 });
+
+test("previsão reimportada com nota cancelada gera conferência sem baixar parcelas", async () => {
+  const { importedEstimateReview } = await import("../../lib/forecast/contract-balances.ts");
+  const cancelled = { ...invoice, document_number: "PREV FIN 99", status: "cancelled" };
+  const pending = { supplier_id: "sup", source_system: "elos_import", document: cancelled.document_number, due_date: "2027-02-10" };
+  const review = importedEstimateReview([cancelled]);
+  review.add(pending, 80.50);
+  review.add({ ...pending, due_date: "2027-01-10" }, 30);
+  review.add({ ...pending, supplier_id: "other" }, 90);
+  review.add({ ...pending, source_system: "elos_os" }, 100);
+  review.add({ ...pending, document: "OUTRO" }, 20);
+  review.add(pending, 0);
+  assert.deepEqual(review.rows(), [{ supplierId: "sup", document: "PREV FIN 99", count: 2, amount: 110.5, start: "2027-01-10", end: "2027-02-10" }]);
+  const result = await simulate({ payables: [{ ...title, ...pending, status: "open", paid_amount: 5, source_id: "bill:1" }], note: cancelled });
+  assert.equal(result.totals.launched, 65);
+  assert.equal(result.cost.actual, 5);
+});

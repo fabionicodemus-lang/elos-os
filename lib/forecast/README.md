@@ -30,3 +30,9 @@ Em cada serviço, a cobertura soma o realizado líquido de estornos e o saldo do
 - `purchase-orders.mjs`: pedidos emitidos e ainda sem nota entram no comprometido (`kind: purchase_order`) na data do pedido + 30 dias.
 - `engine.mjs` divide o a comprometer em `toBuy` (falta comprar) e `toHire` (falta contratar); a soma é sempre o a comprometer.
 - `outflow.mjs`: visão do Financeiro (Previsão de Saídas) por grau de certeza. Detalhes em `docs/previsao-financeira/07-fase-7.md`.
+
+## Saldos a conferir
+
+Na previsão por cronograma, o saldo positivo do orçamento após realizado, contas em aberto e demais compromissos fica em `reviewBalance` quando há ao menos uma atividade vinculada e todas atingiram 100% na data de corte. Ele fica fora das saídas mensais, do custo projetado e das estimativas de compra ou contratação. A medição não dá baixa em títulos. Um novo compromisso consome o saldo e a reabertura de qualquer atividade recoloca a estimativa no cronograma. Uma carga incompleta não autoriza separar saldos.
+
+A regra preserva a previsão por parcelas, por prazo fixo e o tratamento de serviços sem cronograma. A conferência de documentos de previsão importados com número e fornecedor iguais aos de uma nota cancelada é apenas informativa. Essas parcelas permanecem nas contas em aberto.

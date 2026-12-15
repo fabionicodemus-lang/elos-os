@@ -1,0 +1,33 @@
+.fc-review{margin:16px 0;display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr);font-size:13px;color:#203c36}
+.fc-review details,.fc-import{border:1px solid #d4e2de;border-radius:15px;background:white;overflow:hidden;min-width:0}
+.fc-review summary,.fc-import{display:flex;align-items:center;gap:14px;padding:14px 18px}
+.fc-review summary{list-style:none;cursor:pointer;background:#f4faf8}
+.fc-review summary:hover{background:#ebf7f3}
+.fc-review summary::-webkit-details-marker{display:none}
+.fc-review summary:after{content:"";border:solid #00776f;border-width:0 2px 2px 0;transform:rotate(45deg);width:7px;height:7px;margin:-4px 3px 0 0}
+.fc-review details[open] summary:after{transform:rotate(225deg);margin-top:4px}
+.fc-review summary div,.fc-import div{display:grid;gap:3px;flex:1}
+.fc-review summary strong{font-size:15px}
+.fc-review summary b{font-size:17px;color:#00665f;white-space:nowrap}
+.fc-review span,.fc-review p,.fc-review td small{font-size:12px;color:#526c65;line-height:1.5}
+.fc-review p{margin:10px 18px}
+.fc-review .registry-table-wrap{max-height:415px;overflow:auto}
+.fc-review .registry-table th{position:sticky;top:0;background:#f5f8f7;z-index:1}
+.fc-review .registry-table td:not(:first-child),.fc-review .registry-table th:not(:first-child){text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fc-review td:last-child{color:#00665f}
+.fc-review td a,.fc-review td small{display:block}
+.fc-review td a{font-size:12px;color:#00665f;margin-top:3px}
+.fc-import{background:#fffbf2;border-color:#eedebf;color:#714b06;flex-wrap:wrap}
+.fc-import .elos-button{font-size:12px;white-space:nowrap}
+@media(max-width:760px){
+  .fc-review summary{display:grid;grid-template-columns:1fr auto;gap:6px}
+  .fc-review summary:after{grid-area:1/2/3/3}
+  .fc-import{display:grid}
+  .fc-review .registry-table{display:block;min-width:0;width:100%}
+  .fc-review .registry-table thead{display:none}
+  .fc-review .registry-table tbody,.fc-review .registry-table tr{display:block}
+  .fc-review .registry-table tr{border-top:1px solid #d5e3de;padding:10px 16px}
+  .fc-review .registry-table td{display:block;padding:4px 0;border:0;white-space:normal}
+  .fc-review .registry-table td[data-label]{display:flex;justify-content:space-between;gap:8px;font-size:12px}
+  .fc-review td[data-label]:before{content:attr(data-label);color:#526c65}
+}
