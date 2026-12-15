@@ -8,7 +8,7 @@ import { linkBudgetItemsToCatalog } from "@/lib/budget-service-link";
 import { defaultStageWindow, planScheduleFromBudget } from "./schedule-generation.mjs";
 import { extractSchedulePayload } from "./schedule-portable.mjs";
 import { loadProjectForecast } from "@/lib/forecast/server";
-import { loadScheduleData, scheduleToday } from "./schedule-data";
+import { loadScheduleData, replanNote, scheduleToday } from "./schedule-data";
 import { planMove, type ScheduleMove } from "./schedule-plan";
 import { summarizeForecast } from "@/lib/forecast/schedule-summary.mjs";
 
@@ -747,21 +747,40 @@ export async function moveScheduleActivity(request: DatesRequest): Promise<{ err
   const original = grid.activities.find(a => a.id === request.move.movedId);
   if (!anchor || !original) return { error: stale };
 
+  const ids = request.move.memberIds ?? [anchor.id];
   if (base.status !== "approved") {
     // Uma única escrita. Os gatilhos do calendário, da rede e dos pares CER/PPO
     // fazem a propagação na mesma transação, sem salvar uma cadeia pela metade.
-    const { data, error } = await supabase.from("engineering_schedule_activities")
+    const write = supabase.from("engineering_schedule_activities")
       .update({ planned_start: anchor.plannedStart, planned_finish: anchor.plannedFinish,
         duration_days: anchor.durationDays, updated_at: new Date().toISOString() })
       .eq("company_id", companyId).eq("project_id", projectId).eq("baseline_id", base.id)
-      .eq("id", anchor.id).eq("updated_at", original.updated_at).eq("record_status", "active").select("id").maybeSingle();
-    if (error || !data) return { error: error?.message ?? stale };
+      .eq("record_status", "active");
+    if (ids.length > 1) {
+      const { data, error } = await write.in("id", ids)
+        .eq("planned_start", original.planned_start).eq("planned_finish", original.planned_finish).select("id");
+      if (error || data?.length !== ids.length) return { error: error?.message ?? stale };
+    } else {
+      const { data, error } = await write.eq("id", anchor.id).eq("updated_at", original.updated_at).select("id").maybeSingle();
+      if (error || !data) return { error: error?.message ?? stale };
+    }
   } else {
     // Em execução, nunca reescrever a linha de base. A retificação de hoje
     // modifica somente datas e justificativa, com controle de concorrência.
-    const note = "Reprogramação pelo cronograma. Avanço e custos preservados.";
+    const note = replanNote;
     const current = grid.latest.get(anchor.id);
-    if (current?.measurement_date === today) {
+    if (current?.measurement_date === today && ids.length > 1) {
+      // Retificação de um grupo já reprogramado hoje. Não substituir medições
+      // manuais, notas, quantidades, percentuais ou custos por valores do cliente.
+      if (changes.length !== ids.length || ids.some(id => grid.latest.get(id)?.notes !== note)) return { error: stale };
+      const { data, error } = await supabase.from("engineering_schedule_progress_measurements")
+        .update({ current_start: anchor.plannedStart, current_finish: anchor.plannedFinish, updated_at: new Date().toISOString() })
+        .eq("company_id", companyId).eq("project_id", projectId).eq("baseline_id", base.id)
+        .eq("measurement_date", today).eq("notes", note).is("voided_at", null)
+        .eq("current_start", original.planned_start).eq("current_finish", original.planned_finish)
+        .in("activity_id", ids).select("id");
+      if (error || data?.length !== ids.length) return { error: error?.message ?? stale };
+    } else if (current?.measurement_date === today) {
       const { data, error } = await supabase.from("engineering_schedule_progress_measurements")
         .update({ current_start: anchor.plannedStart, current_finish: anchor.plannedFinish,
           notes: [current.notes, note].filter(Boolean).join("\n"), updated_at: new Date().toISOString() })

@@ -12,6 +12,7 @@ import {
   approveAllScheduleActivities,
 } from "./actions";
 import type { CalendarException } from "./schedule-cascade.mjs";
+import type { Level } from "./schedule-groups.mjs";
 import { ScheduleBoard } from "./schedule-board";
 import { FinanceView } from "./schedule-review";
 import {
@@ -41,7 +42,7 @@ export type ScheduleWorkbenchBaseline = {
 
 export type ScheduleWorkbenchActivity = ScheduleActivityData & {
   baseline_id: string; updated_at: string; baseStart?: string; baseFinish?: string; baseDuration?: number;
-  progress?: number; locked?: string | null; measuredToday?: boolean;
+  progress?: number; locked?: string | null; measuredToday?: boolean; batchReplan?: boolean;
 };
 export type ScheduleWorkbenchDependency = ScheduleDependencyData & { baseline_id: string };
 
@@ -190,6 +191,7 @@ export function SchedulePrevisionWorkbench({
   const router = useRouter();
   const [tab, setTab] = useState<"gantt" | "lob" | "teams" | "finance" | "calendar">("gantt");
   const [month, setMonth] = useState<string>();
+  const [level, setLevel] = useState<Level>("front");
   const [service, setService] = useState(initialService);
   const activeActivities = activities;
   const serviceMap = useMemo(() => new Map(services.map(item => [item.id, item])), [services]);
@@ -302,7 +304,7 @@ export function SchedulePrevisionWorkbench({
           </div>
         </div>
         {(tab === "gantt" || tab === "lob") && <ScheduleBoard
-          {...{ base, today, version, canMove, canManage, calendarMode, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
+          {...{ base, today, level, setLevel, version, canMove, canManage, calendarMode, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
           balance={tab === "lob"} pickMonth={value => { setMonth(value); setTab("finance"); }} />}
         {tab === "teams" && <TeamView activities={activities} services={services} timeline={timeline} />}
         {tab === "finance" && <FinanceView month={month} baseline={base.id} activities={activities} openService={viewService} />}
