@@ -19,6 +19,12 @@ Projetado Engenharia no Fluxo = comprometido ainda não faturado + a comprometer
 
 Payables abertas nunca entram na série `Projetado Engenharia`, pois já estão na série financeira `A realizar`.
 
+## Saldo por contrato e serviço
+
+O cálculo reconhece os títulos ligados diretamente à medição e os vinculados por nota manual aprovada. A medição direta tem prioridade. O vínculo pela nota exige o mesmo fornecedor, contrato da obra e apropriação no serviço contratado. Coincidência de nome, valor ou fornecedor isoladamente não permite abater um contrato.
+
+Em cada serviço, a cobertura soma o realizado líquido de estornos e o saldo dos títulos em aberto. O valor medido sem cobertura segue o vencimento contratual. A parte ainda não medida e sem cobertura segue o cronograma. Assim, um adiantamento acima da medição reduz também o saldo a medir, sem compensar outro serviço. Títulos já utilizados no contrato ficam fora do abatimento de pedidos por fornecedor.
+
 ## Pedidos de compra e saídas
 
 - `purchase-orders.mjs`: pedidos emitidos e ainda sem nota entram no comprometido (`kind: purchase_order`) na data do pedido + 30 dias.

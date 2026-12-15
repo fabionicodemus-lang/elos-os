@@ -17,7 +17,7 @@ const HORIZONS: Record<string, { label: string; months: number | null }> = {
 
 const LAYERS: Array<{ key: keyof Omit<OutflowLayers, "total">; label: string; hint: string }> = [
   { key: "launched", label: "Já lançado", hint: "títulos em aberto no contas a pagar" },
-  { key: "noInvoice", label: "Sem nota", hint: "pedido de compra ou contrato fechado, ainda sem nota" },
+  { key: "noInvoice", label: "Sem nota", hint: "saldo de pedidos e contratos ainda sem cobertura no financeiro" },
   { key: "toBuy", label: "Falta comprar", hint: "material previsto pela engenharia" },
   { key: "toHire", label: "Falta contratar", hint: "mão de obra e empreitadas previstas pela engenharia" },
 ];
@@ -273,7 +273,7 @@ export default async function OutflowForecastPage({
             <h2>Como a previsão é montada</h2>
             <ul>
               <li><b>Já lançado:</b> títulos em aberto no contas a pagar, no vencimento. Vencido e não pago entra no mês atual.</li>
-              <li><b>Sem nota:</b> pedidos de compra emitidos e ainda sem nota (data do pedido + 30 dias) e o saldo dos contratos ainda não medido (pelo cronograma + prazo do contrato). Prazo passado entra no mês atual.</li>
+              <li><b>Sem nota:</b> saldo dos pedidos e contratos. Em cada serviço do contrato, o sistema desconta pagamentos e parcelas em aberto vinculados por medição ou nota. O saldo medido sem cobertura segue o prazo contratual. O restante segue o cronograma. Valores vencidos entram no mês atual.</li>
               <li><b>Falta comprar e falta contratar:</b> o que ainda não foi comprado nem contratado = orçamento − já pago − comprometido, por serviço. A divisão segue o orçamento (material × mão de obra/empreitada) e as datas seguem o cronograma: material 30 dias após o uso e mão de obra 30 dias após a execução.</li>
               <li>Um valor nunca aparece duas vezes: quando a compra é feita ele passa de “falta comprar” para “sem nota”; quando a nota é lançada, para “já lançado”.</li>
             </ul>
