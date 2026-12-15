@@ -17,13 +17,15 @@ A conta administradora entra em `/plataforma/ambientes` após o login. O menu e 
 
 ## Dependência confirmada com Fábio
 
-Banco escolhido: **Sicredi**. A habilitação da Cobrança Online por API ainda não foi confirmada. Não existe conta bancária ou configuração de cobrança cadastrada para Elos Engenharia na base consultada em 11/12/2026.
+Banco escolhido: **Sicredi**. Em 15/12/2026, o banco confirmou por e-mail a homologação dos arquivos de cobrança **CNAB 240 da Nicodemus Engenharia**, beneficiária das cobranças do Elos OS. A homologação é deste convênio e não se estende à AR ou às SPEs. A habilitação da Cobrança Online por API ainda não foi confirmada.
+
+Para remessas, o banco orientou usar `CCCCCMDD.XXX`: código do beneficiário, mês e dia de geração, e extensão única no dia. Usar `O`, `N` e `D` para outubro, novembro e dezembro e evitar extensões do retorno, como `CRT` e `R01`. A confirmação do banco não registra títulos nem habilita um emissor no Elos OS.
 
 A aplicação não registra boletos, não envia mensagens nem consulta pagamentos nesta etapa. A interface identifica expressamente essa limitação. Os campos de estado bancário são reservados à futura integração; não são prova de integração operacional. O conector existente em `lib/collections/bank-sandbox` é apenas de homologação e não foi ativado nem alterado.
 
 ## Para concluir a operação bancária
 
-1. Confirmar conta e CNPJ beneficiário da Elos; contratar/habilitar Cobrança Online por API no Sicredi.
+1. Para operação por arquivo, implementar geração de remessas e importação idempotente de retornos CNAB 240 para o convênio homologado. Para operação por API, confirmar e habilitar separadamente a Cobrança Online no Sicredi.
 2. Obter cooperativa, posto, código do beneficiário, aplicação de produção / x-api-key e código de acesso por conta. Guardar segredos somente no servidor, separados dos convênios das construtoras.
 3. Completar os endereços dos pagadores e validar CPF/CNPJ antes de registrar.
 4. Implementar e homologar registro, consulta, PDF oficial e baixa, com reserva durável, prevenção de reemissão após timeout e validação de beneficiário, pagador, nosso número, valor e vencimento.
