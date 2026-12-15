@@ -101,7 +101,6 @@ export function ElosIaChat({personas,defaultPersona,configured,activeProjectLabe
       else {
         const answer:ChatMessage={id:nextId(),role:"assistant",content:payload.text,consultas:payload.consultas??[],actions:payload.actions??[],reports:sanitizeReports(payload.reports),visuals:sanitizeElosIaVisuals(payload.visuals)};
         append(key,answer);
-        if(payload.actions?.some(a=>a.actionType==="execution_material_request" && a.status==="executed"))router.refresh();
         const destination=automaticNativeForm(payload.actions);
         if(destination){
           if(storageKey)try{sessionStorage.setItem(storageKey,JSON.stringify({personaKey,threads:{...threads,[key]:[...(threads[key]??[]),{id:nextId(),role:'user',content:question,attachments:selected.map(f=>f.name)},answer]}}));}catch{}

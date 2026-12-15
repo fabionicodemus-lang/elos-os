@@ -8,7 +8,6 @@ import { allocateSharedAmount, buildMeasurementPreview, matchUniqueCandidate } f
 
 export type ElosIaActionToolName = "preparar_solicitacao_materiais" | "preparar_cotacao_fornecedor" | "preparar_medicao_contrato" | "preparar_estudo_viabilidade" | "preparar_venda" | "preparar_orcamento_obra";
 export type ElosIaActionToolContext = ElosIaToolContext & {
-  materialCommand?:string;
   userId:string;
   turnId:string;
   persona:ElosIaPersonaKey;
