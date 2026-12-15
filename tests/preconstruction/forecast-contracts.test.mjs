@@ -44,11 +44,14 @@ test("o saldo cobre apenas a parte medida em aberto sem título e a parte por me
   assert.deepEqual(contractRemainder(1, 0.3, 0.1 + 0.2, 0), { unbilled: 0.7, approvedResidual: 0 });
 });
 
-async function simulate({ payables = [title], note = invoice, direct = false, split = false, order = false, measured = 100 } = {}) {
+async function simulate({ payables = [title], note = invoice, direct = false, split = false, order = false, measured = 100, closed = false, skipHistory = false, loadFailure = false, inspect = false } = {}) {
   const rows = {
     projects: [{ id: "project" }],
     engineering_schedule_baselines: [{ id: "base", budget_id: "budget", status: "approved" }],
     engineering_services: [{ id: "s", code: "01" }, { id: "x", code: "02" }],
+    engineering_budget_items: closed ? ["s", "x"].map(service_id => ({ service_id, total_direct_cost: 200, status: "active" })) : [],
+    engineering_schedule_activities: closed ? ["s", "x"].map(id => ({ id, service_id: id, planned_start: "2025-04-01", planned_finish: "2025-05-01" })) : [],
+    engineering_schedule_progress_measurements: closed ? ["s", "x"].map(activity_id => ({ activity_id, progress_percent: 100, actual_finish: "2025-05-01" })) : [],
     execution_service_contracts: [{ id: "ct", supplier_id: "sup", status: "active", end_date: "2026-11-30", payment_days: 0 }],
     execution_service_contract_items: [{ id: "item", contract_id: "ct", service_id: "s", total_value: 100 }],
     execution_contract_measurements: [{ id: "m", contract_id: "ct", status: "invoiced", gross_amount: measured, payable_id: direct ? "a" : null }],
@@ -60,7 +63,7 @@ async function simulate({ payables = [title], note = invoice, direct = false, sp
       ...(split ? [{ payable_id: p.id, service_id: "x", allocation_amount: 2 }] : []),
     ]),
     procurement_purchase_orders: order ? [{ id: "po", status: "issued", total_amount: 20, issue_date: "2026-10-01", supplier_id: "sup" }] : [],
-    events: payables.filter(p => p.paid_amount).map(p => ({ event_id: "event-" + p.id, title_kind: "payable", title_id: p.id,
+    events: skipHistory ? [] : payables.filter(p => p.paid_amount).map(p => ({ event_id: "event-" + p.id, title_kind: "payable", title_id: p.id,
       occurred_on: "2026-11-07", amount: p.paid_amount, kind: "payment" })),
   };
   function query(table) {
@@ -68,11 +71,12 @@ async function simulate({ payables = [title], note = invoice, direct = false, sp
     return {
       select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; },
       is() { return this; }, lte() { return this; }, maybeSingle() { return { data: data[0], error: null }; },
-      range(from, to) { return { data: data.slice(from, to + 1), error: null }; },
+      range(from, to) { return { data: data.slice(from, to + 1), error: loadFailure && table === "events" ? { message: "indisponível" } : null }; },
     };
   }
   const { forecast, errors } = await loadProjectForecast({ asOfDate, companyId: "company", projectId: "project",
     supabase: { from: query, rpc: () => query("events") } });
+  if (inspect) return { forecast, errors };
   assert.deepEqual(errors, []);
   return buildOutflowForecast({ asOfDate, projects: [{ id: "project", forecast }] });
 }
@@ -120,4 +124,26 @@ test("previsão reimportada com nota cancelada gera conferência sem baixar parc
   const result = await simulate({ payables: [{ ...title, ...pending, status: "open", paid_amount: 5, source_id: "bill:1" }], note: cancelled });
   assert.equal(result.totals.launched, 65);
   assert.equal(result.cost.actual, 5);
+});
+
+test("cancelamento sem eventos não consome saldo nem impede a conferência da obra", async () => {
+  const cancelled = { ...title, source_id: "import:old", status: "cancelled" };
+  const { forecast, errors } = await simulate({ closed: true, skipHistory: true, inspect: true, payables: [cancelled] });
+  assert.deepEqual(errors, []);
+  assert.equal(forecast.totals.reviewBalance, 300);
+  assert.equal(forecast.totals.actual, 0);
+  assert.equal(forecast.totals.committedFuture, 100);
+  const withHistory = await simulate({ closed: true, inspect: true, payables: [cancelled] });
+  assert.equal(withHistory.forecast.totals.actual, 70);
+});
+
+test("pendência isolada mantém o aviso, bloqueia seu serviço e preserva os demais", async () => {
+  const { forecast, errors } = await simulate({ closed: true, skipHistory: true, inspect: true });
+  assert.match(errors[0], /Histórico por data pendente/);
+  assert.equal(forecast.services.find(s => s.id === "s").reviewBalance, 0);
+  assert.equal(forecast.services.find(s => s.id === "x").reviewBalance, 200);
+  assert.equal(forecast.totals.toCommit, 100);
+  const failed = await simulate({ closed: true, loadFailure: true, inspect: true });
+  assert.equal(failed.forecast.totals.reviewBalance, 0);
+  assert.ok(failed.errors.length);
 });
