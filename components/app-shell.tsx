@@ -31,11 +31,12 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
     : role.id
       ? supabase.from("role_permissions").select("permission_key").eq("role_id", role.id).eq("allowed", true)
       : Promise.resolve({ data: [], error: null });
-  const [projectsResult, profileResult, permissionResult, platformResult] = await Promise.all([
+  const [projectsResult, profileResult, permissionResult, platformResult, clock] = await Promise.all([
     supabase.from("projects").select("id, name, code").eq("company_id", companyId).neq("status", "archived").order("name"),
     supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
     permissionQuery,
     supabase.rpc("is_platform_admin"),
+    clockAccess({ supabase, companyId, projectId }),
   ]);
   const projects = (projectsResult.data ?? []) as Project[];
   const permissions = new Set(
@@ -95,7 +96,6 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
   const electronicInvoicesHref = can("finance.invoices.view") ? "/financeiro/notas-eletronicas" : undefined;
   const bankAccountsHref = can("finance.bank_accounts.view") ? "/financeiro/contas-bancarias" : undefined;
   const taxesHref = can("finance.taxes.view") ? "/financeiro/impostos" : undefined;
-  const clock = await clockAccess({ supabase, companyId, projectId });
   const hrEmployeesHref = can("hr.employees.view") || can("hr.employees.manage") ? "/rh/colaboradores" : undefined;
   const hrPayrollHref = can("hr.payroll.view") || can("hr.payroll.manage") || can("hr.payroll.approve") ? "/rh/folha" : undefined;
   const proposalsHref = can("commercial.proposals.view") ? "/comercial/propostas" : undefined;

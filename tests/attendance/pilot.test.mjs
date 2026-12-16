@@ -78,6 +78,22 @@ test("Piloto integrado com PostgreSQL e coletor Python", async t=>{
       values('${d}','${c}','${p}','Teste','idface-access-7','DEMO','v1','9007199254740993','${actor}');
     insert into rh_clock.operators(company_id,project_id,device_id,user_id,can_map,created_by)
       values('${c}','${p}','${d}','${actor}',true,'${actor}')`);
+  await t.test("Painel sem hardware é restrito ao operador e não admite ingestão nem vínculos",async()=>{
+    const pending = (project=p) => value("select hr_clock_pending($1,$2) v",[c,project]);
+    await db.exec("update rh_clock.devices set enabled=true,serial=null,hardware_id=null,firmware=null; set role authenticated");
+    assert.equal(await pending(),d);
+    assert.equal(await pending(other),null);
+    assert.equal(await access(),"view");
+    assert.equal((await report()).daily,0);
+    await assert.rejects(link(),/denied/);
+    await db.exec(`set demo.uid='${other}'`);
+    assert.equal(await pending(),null);
+    await db.exec(`set demo.uid='${actor}'; reset role; set role service_role`);
+    assert.equal((await send(seek)).status,403);
+    await db.exec("reset role; update rh_clock.devices set serial='DEMO',firmware='v1',hardware_id='9007199254740993'");
+    assert.equal(await pending(),null);
+    await db.exec("update rh_clock.devices set enabled=false");
+  });
   await t.test("Isolamento por geração, empresa, obra, operador e perfil",async()=>{
     assert.equal(await access(),null);
     assert.equal((await send(seek)).status,403);

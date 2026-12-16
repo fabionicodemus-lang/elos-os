@@ -8,6 +8,10 @@ Com o projeto instalado (Node 22+, Python 3.10+ com o comando python3), execute 
 
 A bancada gera uma marcação, interrompe a rede, acrescenta outras 111, reinicia o conector e repete a coleta. O resultado esperado é 112 originais, um colaborador identificado e uma pendência. A suíte também verifica permissões, troca de obra, idempotência, transação incompleta, bloqueio por divergência e perda do registro de referência.
 
+## Painel publicado antes da instalação
+
+Em produção, a consulta exige autorização individual na empresa e obra. A instalação pendente tem serial, firmware e hardware_id nulos e enabled=true para leitura. A função hr_clock_pending só a localiza para o operador autorizado. O banco recusa ingestão e vínculos nessa condição. Para retirar o painel, desative a instalação. Uma futura ativação da coleta exige homologação, revisão do código e nova autorização. Não cadastre um número de série fictício.
+
 ## Preparar uma bancada isolada
 
 1. Use uma cópia de homologação com RH e controle de acesso instalados, dados fictícios e segredos próprios. Aplique apenas nesse banco a migração `supabase/migrations/20261215210000_hr_attendance_pilot.sql`. A migração começa sem leitores habilitados. Mantenha o schema rh_clock fora dos schemas expostos.
@@ -29,7 +33,7 @@ select company_id,project_id,id,created_by,true,created_by from provisioned retu
 commit;
 ```
 
-4. No servidor Next de homologação, configure ATTENDANCE_PILOT=enabled, ATTENDANCE_INGEST=enabled e os UUIDs em minúsculas ATTENDANCE_COMPANY, ATTENDANCE_PROJECT e ATTENDANCE_DEVICE (device_id interno retornado acima). Gere ATTENDANCE_HMAC_HEX com 32 bytes aleatórios em hexadecimal minúsculo por instalação. Guarde em cofre. A aplicação usa a configuração Supabase existente. A rota usa a chave privilegiada somente no servidor para chamar hr_clock_receive depois da assinatura. O gateway nunca recebe chaves do Supabase. VERCEL_ENV=production mantém a funcionalidade desativada.
+4. No servidor Next de homologação, configure ATTENDANCE_PILOT=enabled, ATTENDANCE_INGEST=enabled e os UUIDs em minúsculas ATTENDANCE_COMPANY, ATTENDANCE_PROJECT e ATTENDANCE_DEVICE (device_id interno retornado acima). Gere ATTENDANCE_HMAC_HEX com 32 bytes aleatórios em hexadecimal minúsculo por instalação. Guarde em cofre. A aplicação usa a configuração Supabase existente. A rota usa a chave privilegiada somente no servidor para chamar hr_clock_receive depois da assinatura. O gateway nunca recebe chaves do Supabase. VERCEL_ENV=production bloqueia a ingestão e os vínculos. Somente o painel de consulta de uma instalação pendente pode aparecer nesse ambiente.
 5. Na obra, use um computador de operação contínua na rede protegida do coletor. Configure nesse computador ATTENDANCE_DEVICE, ATTENDANCE_HMAC_HEX, ELOS_ORIGIN e IDFACE_ORIGIN (origens HTTPS sem caminho), IDFACE_SERIAL, IDFACE_FIRMWARE, IDFACE_ID (ID numérico do hardware), IDFACE_LOGIN e IDFACE_PASSWORD. IDFACE_CA_FILE e ELOS_CA_FILE aceitam raízes de confiança privadas. O certificado precisa corresponder ao host. Não desligue a validação. Execute `python3 services/idface/gateway.py` sob supervisão, com reinício automático. Permita apenas saída para as origens configuradas. Proteja a rota com limite de requisições na borda e desative logs de corpo e parâmetros de sessão.
 6. Em RH → Colaboradores, escolha Vínculo de ponto e confirme a obra e o ID numérico de um usuário de teste já cadastrado no leitor. Em RH → Ponto, acompanhe o dia, pendências e último contato. Consulte também uma data anterior. A tela atualiza a cada 15 segundos enquanto estiver visível e fora do formulário de vínculo. Um vínculo novo só vale dali em diante. A inativação no RH encerra o vínculo. A remoção física da credencial no equipamento continua a cargo do operador.
 

@@ -44,14 +44,18 @@ export default async function ClockPage({ searchParams }: {
   if (error || !data) throw new Error("Não foi possível consultar o ponto da obra.");
   const { device, employee, rows, ...counts } = data as Report;
   const path = (n: number) => `/rh/ponto?date=${date}&filter=${pending ? "pending" : "day"}&page=${n}`;
-  const status = device.fault ? "Bloqueado" : device.active ? "Conectado" : device.last ? "Sem sinal" : "Aguardando";
+  const status = access.pending ? "Desativado" : device.fault ? "Bloqueado" : device.active ? "Conectado" : device.last ? "Sem sinal" : "Aguardando";
   const closing = Boolean(employee?.external);
   const dayLabel = date.split("-").reverse().join("/");
   return (
     <AppShell activeGroup="hr" activeItem="hr-clock" eyebrow="Recursos Humanos" title="Ponto"
       description={`${workspace.company.name} · ${device.project} · Horário de Brasília`}
       actions={access.manage ? <Link prefetch={false} className="elos-button primary" href="/rh/colaboradores">Gerenciar vínculos</Link> : undefined}>
-      {!params.employee && <Refresh />}
+      {!access.pending && !params.employee && <Refresh />}
+      {access.pending && <div className="auth-message workspace-message">
+        <strong>Coleta desligada.</strong> Aguardando a instalação e a validação do iDFace nesta obra.
+        Continue usando o controle de ponto atual.
+      </div>}
       <section className="hr-kpis">
         <article className="total"><span>Marcações do dia</span><strong>{counts.daily}</strong><small>{dayLabel}</small></article>
         <article><span>Colaboradores identificados</span><strong>{counts.people}</strong><small>{dayLabel}</small></article>
@@ -110,7 +114,7 @@ export default async function ClockPage({ searchParams }: {
             <td>{row.external}</td><td>{row.source}</td>
             <td><span className={`hr-status ${row.name ? "active" : "inactive"}`}>{row.name ? "Vinculada" : "Pendente"}</span></td>
           </tr>)}
-          {!rows.length && <tr><td className="empty-table" colSpan={6}>{pending ? "Nenhuma pendência nesta página." : "Nenhuma marcação nesta página."}</td></tr>}
+          {!rows.length && <tr><td className="empty-table" colSpan={6}>{pending ? "Nenhuma pendência nesta página." : "Nenhuma marcação encontrada."}</td></tr>}
           </tbody>
         </table></div>
         <div className="hr-row-actions">

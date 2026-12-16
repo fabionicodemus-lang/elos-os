@@ -15,9 +15,11 @@ create table rh_clock.devices (
   project_id uuid not null references public.projects,
   label text not null,
   adapter text not null check (adapter='idface-access-7'),
-  serial text not null check (length(serial)>0),
-  firmware text not null check (length(firmware)>0),
-  hardware_id text not null check (hardware_id ~ '^[1-9][0-9]{0,18}$'),
+  serial text check (length(serial)>0),
+  firmware text check (length(firmware)>0),
+  hardware_id text check (hardware_id ~ '^[1-9][0-9]{0,18}$'),
+  -- Sem identificação física, a instalação serve apenas ao painel de consulta.
+  check (num_nonnulls(serial,firmware,hardware_id) in (0,3)),
   enabled boolean not null default false,
   last_id bigint not null default 0,
   last_sync timestamptz,
@@ -26,6 +28,8 @@ create table rh_clock.devices (
   unique(company_id,project_id,id)
 );
 create unique index clock_one_generation on rh_clock.devices(serial) where enabled;
+
+create unique index clock_one_pending on rh_clock.devices(company_id,project_id) where enabled and serial is null;
 
 create table rh_clock.operators (
   company_id uuid not null, project_id uuid not null, device_id uuid not null,
@@ -96,7 +100,7 @@ execute function rh_clock.close_links();
 
 create function rh_clock.access_level(c uuid,p uuid,d uuid)
 returns text language sql stable security definer set search_path='' as $$
-  select case when o.can_map and public.has_company_permission(c,'hr.attendance.mapping.manage')
+  select case when v.serial is not null and o.can_map and public.has_company_permission(c,'hr.attendance.mapping.manage')
     and public.has_company_permission(c,'hr.employees.manage') then 'manage' else 'view' end
   from rh_clock.operators o
   join rh_clock.devices v on v.id=o.device_id and v.enabled
@@ -109,6 +113,14 @@ $$;
 create function public.hr_clock_access(c uuid,p uuid,d uuid)
 returns text language sql stable security definer set search_path='' as $$
   select rh_clock.access_level(c,p,d)
+$$;
+
+-- Permite publicar o painel antes da instalação, sem expor nenhum outro leitor.
+create function public.hr_clock_pending(c uuid,p uuid)
+returns uuid language sql stable security definer set search_path='' as $$
+  select v.id from rh_clock.devices v
+  where v.company_id=c and v.project_id=p and v.enabled and v.serial is null
+    and rh_clock.access_level(c,p,v.id)='view'
 $$;
 
 create function public.hr_clock_link(c uuid,p uuid,d uuid,employee uuid,external_user text,closing boolean)
@@ -179,7 +191,7 @@ declare
   previous bigint:=0; worker uuid; issue text; added int:=0;
 begin
   select * into v from rh_clock.devices where id=d and company_id=c and project_id=p
-    and enabled and adapter='idface-access-7' and serial=packet->>'serial'
+    and enabled and serial is not null and adapter='idface-access-7' and serial=packet->>'serial'
     and hardware_id=packet->>'hardwareId' and firmware=packet->>'firmware'
     and exists(select 1 from public.projects where id=p and company_id=c and status<>'archived')
     for update;
@@ -238,11 +250,11 @@ begin
 end $$;
 
 revoke all on all functions in schema rh_clock from public,anon,authenticated,service_role;
-revoke all on function public.hr_clock_access(uuid,uuid,uuid),
+revoke all on function public.hr_clock_access(uuid,uuid,uuid), public.hr_clock_pending(uuid,uuid),
   public.hr_clock_report(uuid,uuid,uuid,date,int,boolean,uuid),
   public.hr_clock_link(uuid,uuid,uuid,uuid,text,boolean),
   public.hr_clock_receive(uuid,uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
-grant execute on function public.hr_clock_access(uuid,uuid,uuid),
+grant execute on function public.hr_clock_access(uuid,uuid,uuid), public.hr_clock_pending(uuid,uuid),
   public.hr_clock_report(uuid,uuid,uuid,date,int,boolean,uuid),
   public.hr_clock_link(uuid,uuid,uuid,uuid,text,boolean) to authenticated;
 grant execute on function public.hr_clock_receive(uuid,uuid,uuid,uuid,jsonb) to service_role;
