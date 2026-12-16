@@ -194,7 +194,7 @@ export function SchedulePrevisionWorkbench({
   defaultStartDate?: string | null;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<"gantt" | "lob" | "teams" | "finance" | "calendar">("gantt");
+  const [tab, setTab] = useState<"gantt" | "lob" | "teams" | "finance" | "calendar">("lob");
   const [month, setMonth] = useState<string>();
   const [level, setLevel] = useState<Level>("front");
   const [service, setService] = useState(initialService);
@@ -204,8 +204,8 @@ export function SchedulePrevisionWorkbench({
   const activityVisual = (activity: ScheduleWorkbenchActivity) => serviceVisual(serviceMap.get(activity.service_id ?? ""), activity.name);
   const base = selectedBaseline;
   const [panel,openPanel]=useState<OpenPlan|null>(null);
-  const target=budgets.find(b=>b.id===base?.budget_id)??budgets[0];
-  const tools=!!target&&canCreate&&!incomplete&&!!projectId;
+  const target=budgets.find(b=>b.id===base?.budget_id)??budgets[0]??{id:"",code:"",version:"",name:""};
+  const tools=canCreate&&!incomplete&&!!projectId;
 
   const planning = canManage && base?.status !== "approved" && base?.status !== "archived";
 
@@ -301,8 +301,15 @@ export function SchedulePrevisionWorkbench({
         </details>}
       </header>
       {tools && <div className="pt-tools" role="group" aria-label="Funcionalidades de planejamento">
-        {["Pacotes de trabalho","Lotes","Lançar atividades","Atividades","Copiar","Importar","Controle","Versões"].map((label,tab)=>
-          <button key={label} type="button" onClick={()=>openPanel({tab})}>{tab===0?"+ ":""}{label}</button>)}
+        <button type="button" title="Habilitar edição do cronograma" onClick={()=>openPanel({tab:-1})}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>
+          Habilitar edição</button>
+        <button type="button" onClick={()=>openPanel({tab:1})}>Lotes</button>
+        <button type="button" onClick={()=>openPanel({tab:0})}>Pacotes de trabalho</button>
+        <button type="button" onClick={()=>openPanel({tab:2})}>+ Criar atividade</button>
+        <button type="button" onClick={()=>openPanel({tab:4})}>Copiar</button>
+        <button type="button" onClick={()=>openPanel({tab:5})}>Importar</button>
+        <button type="button" className="pg-access" onClick={()=>openPanel({tab:8})}>☰ Funcionalidades</button>
       </div>}
       {tools && panel && <PlanningPanel {...{projectName,base,version,activities,dependencies,locations,services,exceptions,today}} project={projectId} budget={target} settings={panel} close={()=>openPanel(null)}/>}
       {base ? <>
@@ -319,7 +326,7 @@ export function SchedulePrevisionWorkbench({
         </div>
         {(tab === "gantt" || tab === "lob") && <ScheduleBoard
           {...{ base, today, level, setLevel, version, canMove, canManage, calendarMode, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
-          onPackage={tools?(keys=>openPanel({tab:4,keys})):undefined}
+          onPackage={tools?(keys=>openPanel({tab:9,keys})):undefined}
           balance={tab === "lob"} pickMonth={value => { setMonth(value); setTab("finance"); }} />}
         {tab === "teams" && <TeamView activities={activities} services={services} timeline={timeline} />}
         {tab === "finance" && <FinanceView month={month} baseline={base.id} activities={activities} openService={viewService} />}
@@ -339,7 +346,7 @@ export function SchedulePrevisionWorkbench({
           </div>
         </section>}
       </> : <div className="prevision-empty-state"><strong>Nenhuma linha de base cadastrada.</strong>
-        <span>Crie a primeira linha de base para iniciar o planejamento.</span>
+        <span>Use Funcionalidades para cadastrar lotes e pacotes ou importe um cronograma.</span>
         {canCreate && <ScheduleBaselineCreateDialog budgets={budgets} defaultStartDate={defaultStartDate} />}
       </div>}
     </section>

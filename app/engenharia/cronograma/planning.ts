@@ -22,7 +22,7 @@ export type Package = {
   links: Edge[];
   checklist: string;
 };
-export type Lot = { name: string; id: string; code: string; group: string };
+export type Lot = { name: string; id: string; code: string; group: string; area?: number };
 export type Row = Step & {
   key: string;
   pack: string;
@@ -534,7 +534,7 @@ export function fitLots(plan: Plan, source: Plan) {
   let k = 0;
   const lots = source.lots.map((l) => {
     const existing = dest.get(clean(l.name));
-    if (existing) return { ...existing, group: l.group || existing.group };
+    if (existing) return { ...existing, group: l.group || existing.group, area: l.area ?? existing.area };
     const matches = aliases.get(clean(l.name));
     if (matches && matches.length > 1)
       throw Error(
@@ -566,3 +566,117 @@ export function changePackage(p: Plan, original: string, t: Package, position: n
 }
 
 export const workdaysBetween = (a: string, b: string, c: Calendar) => workdayCount(a, b, c.sat, c.exceptions);
+
+// Os comandos do quadro atuam apenas no modelo da simulação.
+export function addLots(plan: Plan, available: Lot[], incoming: Lot[]) {
+  if (!incoming.length) throw Error("Informe pelo menos um lote.");
+  if (plan.lots.length + incoming.length > 2500) throw Error("Máximo de 2.500 lotes por versão.");
+  if (incoming.some((l) => l.area !== undefined && (!Number.isFinite(l.area) || l.area < 0)))
+    throw Error("Confira a área em m².");
+  const fresh = fitLots({ ...plan, lots: [...available, ...plan.lots] }, { ...blank(), lots: incoming });
+  const result = { ...plan, lots: plan.lots.concat(fresh.lots) };
+  validate(result);
+  return result;
+}
+export function series(prefix: string, quantity: number, first: number, group: string, area?: number): Lot[] {
+  if (!prefix.trim()) throw Error("Informe o prefixo.");
+  integer(quantity, 1, 2500);
+  integer(first, 0, 99999);
+  return Array.from({ length: quantity }, (_, i) => ({
+    name: prefix.trim() + " " + (first + i),
+    id: "",
+    code: "",
+    group: group.trim(),
+    area,
+  }));
+}
+export function linkedRows(p: Plan, row: Row) {
+  const group = p.lots.find((l) => l.name === row.lot)?.group;
+  if (!group) return [row];
+  const locations = new Set(p.lots.filter((l) => l.group === group).map((l) => l.name));
+  return p.rows.filter(
+    (r) => r.pack === row.pack && r.name === row.name && r.service === row.service && locations.has(r.lot),
+  );
+}
+export function shiftRows(
+  plan: Plan,
+  selected: Set<string>,
+  delta: number,
+  c: Calendar,
+  resize: boolean,
+  chain: boolean,
+) {
+  integer(delta, -36500, 36500);
+  const rows = plan.rows.map((r) => {
+    if (!selected.has(r.key)) return r;
+    const moved = new Date((resize ? r.end : r.start) + "T12:00:00Z");
+    moved.setUTCDate(moved.getUTCDate() + delta);
+    const target = iso(moved);
+    if (resize) {
+      if (target < r.start) throw Error("O fim deve ser igual ou posterior ao início.");
+      const days = workdayCount(r.start, target, c.sat, c.exceptions);
+      return { ...r, days, end: next(r.start, days - 1, c) };
+    }
+    const start = next(target, 0, c);
+    return { ...r, start, end: next(start, r.days - 1, c) };
+  });
+  const result = { ...plan, rows };
+  return chain ? cascade(result, c) : result;
+}
+export function setDuration(pack: Package, total: number) {
+  const steps = pack.steps.length ? pack.steps : [step(pack.name)];
+  if (!pack.auto && steps.length > 1)
+    throw Error("Defina a duração em cada serviço quando houver vínculos manuais.");
+  if (total < steps.length) throw Error("Reserve pelo menos um dia útil para cada serviço.");
+  integer(total);
+  const extra = total - steps.length;
+  const weights = steps.map((s) => Math.max(0, s.days - 1));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let assigned = 0;
+  return {
+    ...pack,
+    steps: steps.map((s, i) => {
+      const a = assigned;
+      assigned += sum ? weights[i] : 1;
+      return {
+        ...s,
+        days:
+          1 +
+          Math.round((extra * assigned) / (sum || steps.length)) -
+          Math.round((extra * a) / (sum || steps.length)),
+      };
+    }),
+  };
+}
+export function lotOrder(lots: Lot[], selected: string[], fromTop: boolean) {
+  const names = lots.filter((l) => selected.includes(l.name)).map((l) => l.name);
+  return fromTop ? names : names.reverse();
+}
+export function clipboardRows(value: string) {
+  return value
+    .split(/\r?\n/)
+    .map((x) => x.split("\t")[0].trim())
+    .filter(Boolean);
+}
+export function copyTemplates(plan: Plan, source: Plan, selection: Set<string>) {
+  const seen = new Set(plan.packs.map((p) => clean(p.name)));
+  const added = source.packs.filter((p) => selection.has(p.name) && !seen.has(clean(p.name)));
+  if (!added.length) throw Error("Escolha um pacote que ainda não existe no destino.");
+  return { ...plan, packs: [...plan.packs, ...added] };
+}
+
+export function nextRevision(versions: { code: string; version: string; id: string }[], id: string) {
+  const base = versions.find((t) => t.id === id);
+  const sequence = base?.version.match(/^R(\d{1,6})$/i);
+  const prefix = base?.code ?? "CRONO";
+  let n = sequence ? Number(sequence[1]) + 1 : 1;
+  let version: string, code: string;
+  do {
+    version = "R" + String(n++).padStart(Math.max(2, sequence?.[1].length ?? 0), "0");
+    code =
+      base && sequence && prefix.endsWith("-" + base.version)
+        ? prefix.slice(0, -base.version.length) + version
+        : prefix;
+  } while (versions.some((v) => v.version === version && v.code === code));
+  return { version, code };
+}
