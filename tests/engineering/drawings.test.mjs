@@ -48,6 +48,8 @@ test("Projetos e revisões — PostgreSQL", async t=>{
    await assert.rejects(detail(),/denied/);
    await as(member);
    await assert.rejects(read({},second),/denied/);
+   assert.equal(await query("select drawing_inbox($1,$2) v",[c,second]),null);
+   assert.equal(Number(await query("select drawing_inbox($1,$2) v",[c,p])),0);
    await assert.rejects(command("submit",{sheet,link,changes:"Teste"}),/denied/);
    await db.exec("reset role;set role anon");
    await assert.rejects(read(),/permission denied/);

@@ -61,6 +61,7 @@ const MODULE_LABELS: Record<string, string> = {
   suppliers: "Fornecedores",
   clients: "Clientes",
   budgets: "Engenharia · Orçamentos",
+  engineering_drawings: "Engenharia · Projetos",
   services: "Engenharia · Serviços",
   inputs: "Engenharia · Insumos",
   prices: "Engenharia · Preços",

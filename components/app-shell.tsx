@@ -162,7 +162,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
       { label: "Unidades privativas", href: projectUnitsHref, active: activeItem === "project-units", disabled: !projectUnitsHref },
     ]},
     { key: "engineering", label: "Engenharia", icon: "♙", active: activeGroup === "engineering", items: [
-      ...(can("drawings.view") ? [{
+      ...(can("drawings.view") && drawingAlerts.data != null ? [{
         label: drawingAlerts.data > 0 ? `Projetos · ${drawingAlerts.data} para confirmar` : "Projetos",
         href: "/engenharia/projetos", active: activeItem === "drawings",
       }] : []),

@@ -167,9 +167,10 @@ end $$;
 
 create function public.drawing_inbox(c uuid,p uuid)
 returns bigint language sql stable security definer set search_path='' as $$
- select count(*) from eng_docs.deliveries d join eng_docs.issues i on i.id=d.issue_id and i.state='approved'
- where d.company_id=c and d.project_id=p and d.recipient=auth.uid() and d.acknowledged_at is null
- and eng_docs.permitted(c,p,auth.uid(),'drawings.view')
+ select case when eng_docs.permitted(c,p,auth.uid(),'drawings.view') then (
+   select count(*) from eng_docs.deliveries d join eng_docs.issues i on i.id=d.issue_id and i.state='approved'
+   where d.company_id=c and d.project_id=p and d.recipient=auth.uid() and d.acknowledged_at is null
+ ) end
 $$;
 
 create function public.drawing_location(s uuid)
