@@ -1,3 +1,4 @@
+import { clockAccess } from "@/lib/attendance/access";
 import type { ReactNode } from "react";
 import { APP_VERSION_LABEL } from "@/lib/version";
 import { logout, selectWorkspace } from "@/app/dashboard/actions";
@@ -30,11 +31,12 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
     : role.id
       ? supabase.from("role_permissions").select("permission_key").eq("role_id", role.id).eq("allowed", true)
       : Promise.resolve({ data: [], error: null });
-  const [projectsResult, profileResult, permissionResult, platformResult] = await Promise.all([
+  const [projectsResult, profileResult, permissionResult, platformResult, clock] = await Promise.all([
     supabase.from("projects").select("id, name, code").eq("company_id", companyId).neq("status", "archived").order("name"),
     supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
     permissionQuery,
     supabase.rpc("is_platform_admin"),
+    clockAccess({ supabase, companyId, projectId }),
   ]);
   const projects = (projectsResult.data ?? []) as Project[];
   const permissions = new Set(
@@ -202,6 +204,7 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
     { key: "hr", label: "RH", icon: "♧", active: activeGroup === "hr", items: [
       { label: "Cadastros", sectionLabel: "Cadastros" },
       { label: "Colaboradores", href: hrEmployeesHref, active: activeItem === "hr-employees", disabled: !hrEmployeesHref },
+      ...(clock ? [{ label: "Ponto", href: "/rh/ponto", active: activeItem === "hr-clock" }] : []),
       { label: "Folha e financeiro", sectionLabel: "Folha e financeiro" },
       { label: "Folha de Pagamento", href: hrPayrollHref, active: activeItem === "hr-payroll", disabled: !hrPayrollHref },
       { label: "Contas a Pagar da Folha", href: can("payables.view") ? "/financeiro/contas-a-pagar?q=RH" : undefined, active: activeItem === "hr-payables", disabled: !can("payables.view") },

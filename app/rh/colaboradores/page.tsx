@@ -1,3 +1,4 @@
+import { clockAccess } from "@/lib/attendance/access";
 import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { requireCompanyPermission } from "@/lib/workspace";
@@ -87,7 +88,8 @@ export default async function EmployeesPage({ searchParams }: {
   searchParams: Promise<{ q?: string; status?: string; project?: string; success?: string; error?: string }>;
 }) {
   const params = await searchParams;
-  const { supabase, company, companyId, roleKey } = await requireCompanyPermission("hr.employees.view");
+  const { supabase, company, companyId, projectId, roleKey } = await requireCompanyPermission("hr.employees.view");
+  const clock = await clockAccess({ supabase, companyId, projectId });
   const privileged = roleKey === "owner" || roleKey === "admin";
   const queryText = (params.q ?? "").trim();
   const status = ["active", "inactive", "terminated"].includes(params.status ?? "") ? params.status! : "";
@@ -196,6 +198,9 @@ export default async function EmployeesPage({ searchParams }: {
                         <td>
                           {canManage ? (
                             <div className="hr-row-actions">
+                              {clock?.manage && employee.status === "active" && (
+                                <Link prefetch={false} className="table-action" href={`/rh/ponto?employee=${employee.id}`}>Vínculo de ponto</Link>
+                              )}
                               <details className="hr-inline-edit"><summary>Editar</summary><div className="hr-inline-popover"><EmployeeForm employee={employee} projects={projects} /></div></details>
                               <form action={setEmployeeStatus}>
                                 <input type="hidden" name="employee_id" value={employee.id} />
