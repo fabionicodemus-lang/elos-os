@@ -42,6 +42,7 @@ function infer(name) {
 }
 
 export function frontOf(a) {
+  if (a.packageName) return {key:"code:"+a.code.split("__")[0], tag:a.packageName.split(" ")[0],label:a.packageName,stage:"",color:a.packageColor || ""};
   const code = String(a.code ?? "").trim().toUpperCase();
   const root = code.split("__")[0];
   const token = root.split("-")[0];
