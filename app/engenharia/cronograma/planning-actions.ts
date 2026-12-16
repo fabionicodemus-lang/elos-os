@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireCompanyPermission } from "@/lib/workspace";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { loadScheduleData, scheduleToday } from "./schedule-data";
-import { fromGrid, validate, valid, type Layout, type Plan, type BudgetLine } from "./planning";
+import { nextRevision, fromGrid, validate, valid, type Layout, type Plan, type BudgetLine } from "./planning";
 import type { ScheduleServiceOption, ScheduleLocationOption } from "./schedule-dialogs";
 
 async function scope(project: string) {
@@ -31,18 +31,20 @@ export async function loadPlanning(project: string, budget: string, id: string) 
       async (a, b) =>
         await db.from("projects").select("id,name").eq("company_id", companyId).order("id").range(a, b),
     ),
-    fetchAllRows<BudgetLine>(
-      async (a, b) =>
-        await db
-          .from("engineering_budget_items")
-          .select("code,description,service_id,total_direct_cost,quantity")
-          .eq("company_id", companyId)
-          .eq("project_id", project)
-          .eq("budget_id", budget)
-          .eq("status", "active")
-          .order("id")
-          .range(a, b),
-    ),
+    budget
+      ? fetchAllRows<BudgetLine>(
+          async (a, b) =>
+            await db
+              .from("engineering_budget_items")
+              .select("code,description,service_id,total_direct_cost,quantity")
+              .eq("company_id", companyId)
+              .eq("project_id", project)
+              .eq("budget_id", budget)
+              .eq("status", "active")
+              .order("id")
+              .range(a, b),
+        )
+      : Promise.resolve({ data: [] as BudgetLine[], error: null }),
     id
       ? db
           .from("engineering_schedule_baselines")
@@ -58,6 +60,10 @@ export async function loadPlanning(project: string, budget: string, id: string) 
     throw Error("Não foi possível carregar o planejamento completo.");
   const names = new Map(projects.data.map((r) => [r.id, r.name]));
   return {
+    next: nextRevision(
+      options.data.filter((r) => r.project_id === project),
+      id,
+    ),
     catalog: access.data === true,
     layout: current.data?.planning_model as Layout | null,
     items: items.data,
@@ -87,6 +93,7 @@ export async function copyPlanning(project: string, id: string) {
           .select("id,code,name")
           .eq("company_id", companyId)
           .eq("project_id", source.project_id)
+          .eq("status", "active")
           .order("sort_order")
           .order("id")
           .range(a, b),
@@ -106,10 +113,10 @@ export async function copyPlanning(project: string, id: string) {
   if (locations.error || grid.failure || services.error) throw Error("Origem incompleta. Recarregue a página.");
   const p = fromGrid(grid.activities, grid.dependencies, locations.data, services.data, source.planning_model);
   const ids = new Set(services.data.map((s) => s.id));
-  const used = new Set(p.rows.map((r) => r.lot));
+
   return {
     ...p,
-    lots: p.lots.filter((l) => used.has(l.name)).map((l) => ({ ...l, id: "", code: "" })),
+    lots: p.lots.map((l) => ({ ...l, id: "", code: "" })),
     packs: p.packs.map((t) => ({
       ...t,
       steps: t.steps.map((s) => ({

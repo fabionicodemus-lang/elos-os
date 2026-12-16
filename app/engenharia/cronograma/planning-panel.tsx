@@ -1,18 +1,20 @@
 "use client";
+import { PlanningGrid } from "./planning-grid";
+import { Packages, Lots, ActivityForm, CopyList, BulkEdit } from "./planning-entry";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { copyPlanning, loadPlanning, savePlanning } from "./planning-actions";
 import { PackageForm, RowForm, NumberBox, br, money } from "./planning-editors";
 import {
   allocate,
-  blank,
+  linkedRows,
+  shiftRows,
   cascade,
   changePackage,
   clean,
   emptyPackage,
   fitLots,
   fromGrid,
-  launch,
   lotOptions,
   packageCounts,
   refreshDates,
@@ -37,12 +39,15 @@ import "./planning.css";
 const tabs = [
   "Pacotes de trabalho",
   "Lotes",
-  "Lançar atividades",
+  "Criar atividade",
   "Atividades",
   "Copiar e replicar",
   "Importar",
   "Controle",
   "Versões",
+  "Funcionalidades",
+  "Atividade",
+  "Seleção múltipla",
 ];
 export type OpenPlan = { tab: number; keys?: string[] };
 type Props = {
@@ -88,7 +93,7 @@ export function PlanningPanel(props: Props) {
   }, [project, budget.id, base?.id]);
   return (
     <dialog
-      className="pt-panel"
+      className="pt-panel pg-editor"
       aria-label="Planejamento por pacotes"
       ref={ref}
       onCancel={(e) => {
@@ -134,11 +139,10 @@ function Workspace({
     [filter, focus] = useState("all"),
     [page, jump] = useState(0);
   const [draft, edit] = useState<{ pack: Package; original: string; pos: number } | null>(null);
+  const [dependenciesFirst, showDependencies] = useState(false);
   const [row, open] = useState<Row | null>(null),
-    [pick, choose] = useState(original.packs[0]?.name ?? "");
-  const [lotNames, setLots] = useState<string[]>([]),
-    [bulk, enter] = useState(""),
-    [group, groupBy] = useState("");
+    [pick, choose] = useState("");
+  const [lotNames, setLots] = useState<string[]>([]);
   const [selected, select] = useState(new Set(settings.keys ?? [])),
     [source, from] = useState(""),
     [copy, setCopy] = useState<Plan | null>(null);
@@ -151,14 +155,13 @@ function Workspace({
         base?.start_date ||
         today,
     ),
-    [pace, days] = useState(0),
-    [chain, link] = useState(false);
+    [pace, days] = useState(0);
   const [incoming, imported] = useState<{ plan: Plan; inferred: number } | null>(null);
   const [busy, run] = useState(false),
     [error, fail] = useState(""),
     [notice, tell] = useState("");
-  const [revision, revise] = useState(""),
-    [code, identify] = useState(base?.code ?? "CRONO"),
+  const [revision, revise] = useState(data.next?.version ?? (base ? "" : "R01")),
+    [code, identify] = useState(data.next?.code ?? base?.code ?? "CRONO"),
     [name, rename] = useState(base?.name ?? projectName);
   const [sat, saturday] = useState(base?.work_on_saturday ?? false),
     [pending, queue] = useState<ScheduleServiceOption[]>([]);
@@ -175,16 +178,13 @@ function Workspace({
   const additions = pending.filter((s) => references.has(s.id));
   const adding = plan.lots.filter((l) => !l.id);
   const { rows, lots, packs } = plan;
-  const current = packs.find((p) => p.name === pick) ?? packs[0];
+  const current = packs.find((p) => p.name === pick);
   const previous = useMemo(() => new Map(original.rows.map((r) => [r.key, r])), [original]);
   const counts = useMemo(() => packageCounts(rows), [rows]);
   const dirty = original !== plan || !!draft || !!row;
   function quit() {
     if (!busy && (!dirty || confirm("Sair e descartar as alterações desta simulação?"))) close();
   }
-  useEffect(() => {
-    dismissRef.current = quit;
-  });
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -209,6 +209,7 @@ function Workspace({
     undo([...past.slice(-11), plan]);
     redo([]);
     set(p);
+    copyKind(null);
     show(t);
     tell(text);
   }
@@ -268,14 +269,14 @@ function Workspace({
         (filter === "picked" && selected.has(r.key))),
   );
   const summary = (p: Plan) =>
-    p.packs.length +
-    " pacotes · " +
-    p.lots.length +
-    " lotes · " +
-    p.rows.length +
-    " linhas · " +
-    p.edges.length +
-    " vínculos";
+    [
+      [p.packs.length, "pacote"],
+      [p.lots.length, "lote"],
+      [p.rows.length, "linha"],
+      [p.edges.length, "vínculo"],
+    ]
+      .map(([count, label]) => count + " " + label + (count === 1 ? "" : "s"))
+      .join(" · ");
   const sum = (p: Plan) => p.rows.reduce((v, r) => v + Math.round(r.cost * 100), 0) / 100;
   const total = Math.round(data.items.reduce((v, b) => v + Number(b.total_direct_cost), 0) * 100) / 100;
   const destinations = lots.filter((l) => lotNames.includes(l.name)).map((l) => l.name);
@@ -337,7 +338,7 @@ function Workspace({
     </div>
   );
   function write() {
-    if (busy) return;
+    if (busy || !budget.id) return;
     if (
       !confirm(
         "Criar " +
@@ -508,7 +509,14 @@ function Workspace({
                   <small>
                     {r.lot || "Geral"} · {r.pack} · {names.get(r.service) || "Sem vínculo"}
                   </small>
-                  <button className="pt-text" onClick={() => open(r)}>
+                  <button
+                    className="pt-text"
+                    onClick={() => {
+                      launched(false);
+                      showDependencies(false);
+                      open(r);
+                    }}
+                  >
                     {r.milestone ? "◆ " : ""}
                     {r.name}
                   </button>
@@ -549,681 +557,806 @@ function Workspace({
       </div>
     </>
   );
-  const tabsNav = (
-    <nav>
-      {tabs.map((t, i) => (
-        <button
-          key={t}
-          aria-pressed={tab === i}
-          onClick={() => {
-            if (!(draft || row) || confirm("Voltar sem aplicar as alterações deste formulário?")) show(i);
-          }}
-        >
-          {t}
-        </button>
-      ))}
-    </nav>
+  const [compare, setCompare] = useState(false),
+    [critical, onlyCritical] = useState(false);
+  const [field, setField] = useState(""),
+    [kind, copyKind] = useState<"lots" | "packs" | null>(null);
+  const [anchor, locate] = useState({ lot: "", date: "" });
+  const [fromBoard, launched] = useState(false);
+  const [quick, point] = useState<Row | null>(() =>
+    settings.tab === 9 ? (original.rows.find((r) => selected.has(r.key)) ?? null) : null,
   );
+  function navigate(to: number) {
+    if (busy) return;
+    if ((draft || row) && !confirm("Voltar sem aplicar as alterações deste formulário?")) return;
+    copyKind(null);
+    setField("");
+    point(null);
+    show(to);
+  }
+  function back() {
+    if (busy) return;
+    if (draft) {
+      edit(null);
+      return;
+    }
+    if (row) {
+      open(null);
+      if (fromBoard) show(-1);
+      return;
+    }
+    if (tab === -1) {
+      quit();
+      return;
+    }
+    if (tab === 8 || tab === 2 || tab === 9 || tab === 10) {
+      navigate(-1);
+      return;
+    }
+    if (kind && tab === 4) {
+      navigate(kind === "lots" ? 1 : 0);
+      return;
+    }
+    navigate(8);
+  }
+  function revert(forward = false) {
+    const target = forward ? future[0] : past.at(-1);
+    if (!target || draft || row || busy) return;
+    restore(target);
+    if (forward) {
+      redo(future.slice(1));
+      undo(past.concat(plan));
+    } else {
+      undo(past.slice(0, -1));
+      redo([plan, ...future]);
+    }
+    point(null);
+    show(-1);
+  }
+  useEffect(() => {
+    dismissRef.current = back;
+    const shortcut = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement
+        )
+      ) {
+        const key = e.key.toLowerCase();
+        if (key === "z" || key === "y") {
+          e.preventDefault();
+          revert(key === "y" || e.shiftKey);
+        }
+      }
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  });
+  function gridCommand(cmd: string, r: Row) {
+    if (busy) return;
+    if (cmd === "individual" || cmd === "dependencies") {
+      show(3);
+      launched(true);
+      showDependencies(cmd === "dependencies");
+      open(r);
+      return;
+    }
+    if (cmd === "multiple") {
+      const ids = new Set(linkedRows(plan, r).map((t) => t.key));
+      select(ids);
+      show(10);
+      return;
+    }
+    if (cmd === "copy") {
+      const items = selected.has(r.key) ? selected : new Set([r.key]);
+      select(items);
+      setLots([]);
+      at(
+        rows
+          .filter((t) => items.has(t.key))
+          .map((t) => t.start)
+          .sort()[0],
+      );
+      copyKind(null);
+      show(4);
+      return;
+    }
+    if (cmd === "remove" && confirm("Retirar " + r.name + " e seus vínculos somente desta simulação?")) {
+      tryDo(() => {
+        commit(remove(plan, new Set([r.key])), "Atividade retirada da simulação.", -1);
+        select(new Set());
+      });
+    }
+  }
+  function exportXlsx() {
+    void work(async () => {
+      const file = await exportPlan(plan),
+        href = URL.createObjectURL(file),
+        a = document.createElement("a");
+      a.href = href;
+      a.download = "cronograma-" + code + ".xlsx";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(href), 3000);
+    });
+  }
+  const actions = { plan, commit, attempt: tryDo };
+  function fromProject(what: "lots" | "packs") {
+    copyKind(what);
+    setCopy(null);
+    from("");
+    show(4);
+  }
+  function bulkField(label: string) {
+    setField(label);
+    select(new Set());
+    show(10);
+  }
+  function openMenu(id: number) {
+    navigate(id);
+    if (id === 2) setLots([]);
+  }
+  const wide = !row && !draft && (tab === 3 || tab === 6);
+  const activeTab = !!draft || !!row || tab !== -1;
+  const canAct = !activeTab && !busy;
+  const toggle = () => navigate(activeTab ? -1 : 8);
+  const status = !!past.length || plan !== original;
   return (
     <>
-      <header>
+      <header className="pg-head">
         <div>
+          <strong>{projectName}</strong>{" "}
           <small>
-            {projectName} · {base?.version ?? "Novo planejamento"}
+            · {base?.version ?? "Novo cronograma"} · Simulação {status ? "com alterações" : ""}
           </small>
-          <h2>
-            {draft ? (draft.original ? "Editar pacote" : "Criar pacote") : row ? "Editar atividade" : tabs[tab]}
-          </h2>
         </div>
-        <button aria-label="Fechar planejamento" onClick={quit}>
-          Fechar ×
-        </button>
+        <div className="pg-head-actions">
+          <button
+            aria-label="Desfazer"
+            title="Desfazer (Ctrl+Z)"
+            disabled={!past.length || !!draft || !!row || busy}
+            onClick={() => revert()}
+          >
+            ↶
+          </button>
+          <button
+            aria-label="Refazer"
+            title="Refazer (Ctrl+Y)"
+            disabled={!future.length || !!draft || !!row || busy}
+            onClick={() => revert(true)}
+          >
+            ↷
+          </button>
+          <button className="pg-aux" aria-pressed={compare} onClick={() => setCompare(!compare)}>
+            Comparar com a linha de base
+          </button>
+          <button
+            className="pg-aux"
+            aria-pressed={critical}
+            onClick={() => onlyCritical(!critical)}
+            title="Atividades críticas sinalizadas na origem"
+          >
+            Caminho crítico
+          </button>
+          <button aria-label="Fechar planejamento" disabled={busy} onClick={quit}>
+            Sair
+          </button>
+          <button disabled={busy || !!draft || !!row} onClick={() => navigate(7)}>
+            Salvar versão
+          </button>
+          <button disabled={busy} aria-label="Funcionalidades" className="primary" onClick={() => navigate(8)}>
+            ☰ <span>Funcionalidades</span>
+          </button>
+        </div>
       </header>
-      {tabsNav}
-      <div className="pt-status">
-        <span>{summary(plan)}</span>
-        <button
-          disabled={!!draft || !!row || !past.length || busy}
-          onClick={() => {
-            restore(past[past.length - 1]);
-            undo(past.slice(0, -1));
-            redo([plan, ...future]);
-          }}
-        >
-          ↶ Desfazer
-        </button>
-        <button
-          disabled={!!draft || !!row || !future.length || busy}
-          onClick={() => {
-            restore(future[0]);
-            redo(future.slice(1));
-            undo(past.concat(plan));
-          }}
-        >
-          ↷ Refazer
-        </button>
+      <div className="pg-work">
+        <div className="pg-view" inert={!canAct}>
+          <PlanningGrid
+            plan={plan}
+            start={base?.start_date || min || today}
+            today={today}
+            selected={selected}
+            select={select}
+            create={(lot, d) => {
+              setLots([lot]);
+              at(d);
+              choose("");
+              show(2);
+            }}
+            act={gridCommand}
+            move={(r, n, resize, linked) =>
+              tryDo(() => {
+                const ids = selected.has(r.key) ? selected : new Set([r.key]);
+                commit(
+                  shiftRows(plan, ids, n, cal, resize, linked),
+                  resize ? "Duração atualizada." : "Atividade reposicionada.",
+                  -1,
+                );
+              })
+            }
+            enabled={canAct}
+            open={openMenu}
+            showBase={compare}
+            critical={critical}
+            focusLot={anchor.lot}
+            focusDate={anchor.date}
+          />
+        </div>
+        {!activeTab && (
+          <button className="pg-fab" title="Funcionalidades" aria-label="Ferramentas" onClick={toggle}>
+            ☰
+          </button>
+        )}
+        {activeTab && (
+          <aside className={"pg-drawer" + (wide ? " pg-wide" : "")}>
+            <header>
+              <button onClick={back} disabled={busy} aria-label="Voltar">
+                ←
+              </button>
+              <h2>
+                {draft
+                  ? draft.original
+                    ? "Editar pacote"
+                    : "Criar pacote"
+                  : row
+                    ? "Edição individual"
+                    : kind
+                      ? "Copiar lista de outro projeto"
+                      : tabs[tab]}
+              </h2>
+              <button disabled={busy} onClick={() => navigate(-1)} aria-label="Voltar ao cronograma">
+                ×
+              </button>
+            </header>
+            {(notice || error || busy) && (
+              <div role={error ? "alert" : "status"} className={"pt-feedback " + (error ? "pt-error" : "")}>
+                {busy ? "Processando…" : error || notice}
+              </div>
+            )}
+            <div className="pt-body" ref={body} inert={busy}>
+              {tab === 8 && !draft && !row ? (
+                <div className="pg-features">
+                  <h3>Cotidiano</h3>
+                  <button
+                    onClick={() => {
+                      show(6);
+                      focus("late");
+                    }}
+                  >
+                    Atrasos e adiantamentos<small>{rows.filter(late).length} atrasadas</small>
+                  </button>
+                  <button onClick={() => show(6)}>Reprogramação automática</button>
+                  <button onClick={() => show(7)}>Versões</button>
+                  <h3>Configurações</h3>
+                  <button onClick={() => show(1)}>Lotes</button>
+                  <button onClick={() => show(0)}>Pacotes de trabalho</button>
+                  <button onClick={() => bulkField("Atribuir unidade de medida")}>
+                    Atribuir unidade de medida
+                  </button>
+                  <button onClick={() => openMenu(2)}>Criar atividade</button>
+                  <button onClick={() => bulkField("Datas marco")}>Datas marco</button>
+                  <button onClick={() => bulkField("Responsáveis")}>Responsáveis</button>
+                  <button onClick={() => bulkField("Recursos")}>Recursos</button>
+                  <h3>Outros</h3>
+                  <button onClick={() => show(3)}>Atividades</button>
+                  <button onClick={() => navigate(4)}>Copiar lista de outro projeto</button>
+                  <button onClick={() => show(5)}>Importar</button>
+                  <button onClick={exportXlsx}>Exportar Excel</button>
+                  <button onClick={() => setCompare(!compare)}>
+                    Comparar com a linha de base <small>{compare ? "Ativo" : "Inativo"}</small>
+                  </button>
+                  <button onClick={() => onlyCritical(!critical)}>
+                    Caminho crítico da origem <small>{critical ? "Ativo" : "Inativo"}</small>
+                  </button>
+                </div>
+              ) : tab === 9 && quick && !row ? (
+                <div className="pg-features">
+                  <h3>
+                    {quick.lot} · {quick.name}
+                  </h3>
+                  <button onClick={() => gridCommand("individual", quick)}>Edição individual</button>
+                  <button onClick={() => gridCommand("multiple", quick)}>Seleção múltipla</button>
+                  <button onClick={() => gridCommand("dependencies", quick)}>Editar dependências</button>
+                  <button onClick={() => gridCommand("copy", quick)}>Copiar</button>
+                </div>
+              ) : tab === 10 ? (
+                <BulkEdit {...actions} selected={selected} select={select} cal={cal} field={field} />
+              ) : draft ? (
+                <PackageForm
+                  pack={draft.pack}
+                  position={draft.pos}
+                  services={catalog}
+                  create={data.catalog ? (s) => queue([...pending, s]) : undefined}
+                  cancel={() => edit(null)}
+                  apply={(p, pos, launchNow) =>
+                    tryDo(() => {
+                      const t = { ...p, name: p.name.trim() };
+                      commit(
+                        changePackage(plan, draft.original, t, pos),
+                        "Pacote guardado na simulação.",
+                        launchNow || tab === 2 ? 2 : 0,
+                      );
+                      choose(t.name);
+                    })
+                  }
+                />
+              ) : row ? (
+                <RowForm
+                  dependenciesFirst={dependenciesFirst}
+                  key={row.key}
+                  row={row}
+                  plan={plan}
+                  cal={cal}
+                  services={catalog}
+                  cancel={back}
+                  apply={(p, auto) =>
+                    tryDo(() =>
+                      commit(
+                        auto ? cascade(p, cal) : p,
+                        "Atividade atualizada na simulação.",
+                        fromBoard ? -1 : 3,
+                      ),
+                    )
+                  }
+                />
+              ) : tab === 0 ? (
+                <Packages
+                  {...actions}
+                  counts={counts}
+                  show={show}
+                  edit={addPackage}
+                  copy={() => fromProject("packs")}
+                  launchNow={(p) => {
+                    choose(p.name);
+                    setLots([]);
+                    show(2);
+                  }}
+                />
+              ) : tab === 1 ? (
+                <Lots {...actions} available={allLocations} show={show} copy={() => fromProject("lots")} />
+              ) : tab === 2 ? (
+                <ActivityForm
+                  {...actions}
+                  cal={cal}
+                  initial={current}
+                  dates={date}
+                  chosen={lotNames}
+                  createLot={() => show(1)}
+                  createPack={() => addPackage(emptyPackage())}
+                  onLaunch={(d, l, p) => {
+                    locate({ date: d, lot: l });
+                    choose(p);
+                    at(d);
+                    select(new Set());
+                    setLots([]);
+                  }}
+                />
+              ) : tab === 3 || tab === 6 ? (
+                <>
+                  {tab === 6 && (
+                    <>
+                      <div className="pt-line">
+                        <button
+                          onClick={() => {
+                            focus("late");
+                            jump(0);
+                          }}
+                        >
+                          {rows.filter(late).length} atrasadas
+                        </button>
+                        <button
+                          onClick={() => {
+                            focus("risk");
+                            jump(0);
+                          }}
+                        >
+                          {rows.filter((r) => r.risk).length} restrições
+                        </button>
+                        <button
+                          onClick={() => {
+                            focus("mark");
+                            jump(0);
+                          }}
+                        >
+                          {rows.filter((r) => r.milestone).length} marcos
+                        </button>
+                        <button
+                          onClick={() =>
+                            tryDo(() => {
+                              const p = cascade(plan, cal);
+                              commit(
+                                p,
+                                p.rows.filter((r, i) => r.start !== rows[i].start).length +
+                                  " atividades reposicionadas na simulação.",
+                              );
+                              focus("changed");
+                            })
+                          }
+                        >
+                          Reprogramação automática
+                        </button>
+                      </div>
+                      <p>
+                        O avanço é o da origem. A reprogramação empurra as sucessoras conforme os vínculos. Use
+                        Desfazer para voltar.
+                      </p>
+                      <div className="pt-line">
+                        {base?.status === "approved" && (
+                          <a href={"/execucao/cronograma?baseline=" + base.id} target="_blank" rel="noreferrer">
+                            Medições e histórico ↗
+                          </a>
+                        )}
+                        <a href="/engenharia/cronograma" target="_blank" rel="noreferrer">
+                          Equipes e calendário ↗
+                        </a>
+                        <button
+                          onClick={() =>
+                            void work(async () => {
+                              const blob = await exportPlan(plan);
+                              const href = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = href;
+                              a.download = "cronograma-" + code + ".xlsx";
+                              a.click();
+                              setTimeout(() => URL.revokeObjectURL(href), 3000);
+                            })
+                          }
+                        >
+                          Exportar Excel
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {controls}
+                  <div className="pt-line">
+                    <span>{affected.length} selecionadas</span>
+                    <button disabled={!affected.length} onClick={() => select(new Set())}>
+                      Limpar
+                    </button>
+                    <button
+                      disabled={!affected.length}
+                      onClick={() => {
+                        at(affected.map((r) => r.start).sort()[0]);
+                        show(4);
+                      }}
+                    >
+                      Replicar seleção
+                    </button>
+                    <button
+                      disabled={!affected.length}
+                      onClick={() =>
+                        tryDo(() => {
+                          if (
+                            confirm(
+                              "Retirar " + affected.length + " linhas e seus vínculos apenas desta simulação?",
+                            )
+                          ) {
+                            commit(remove(plan, selected), "Seleção removida.");
+                            select(new Set());
+                          }
+                        })
+                      }
+                    >
+                      Excluir em massa
+                    </button>
+                  </div>
+                  {!!affected.length && (
+                    <details className="pt-box">
+                      <summary>Vincular seleção ao orçamento</summary>
+                      <p>
+                        A troca de serviço zera a quantidade e o custo das linhas alteradas na simulação. Refaça
+                        o rateio em Versões.
+                      </p>
+                      <label>
+                        Serviço do orçamento
+                        <select value={batch} onChange={(e) => linkBudget(e.target.value)}>
+                          <option value="">Escolha um serviço</option>
+                          {data.items.map(
+                            (item, i) =>
+                              item.service_id &&
+                              names.has(item.service_id) && (
+                                <option key={i} value={item.service_id}>
+                                  {item.code} · {item.description}
+                                </option>
+                              ),
+                          )}
+                        </select>
+                      </label>
+                      <button
+                        disabled={!batch}
+                        onClick={() =>
+                          tryDo(() => {
+                            const ref = catalog.find((s) => s.id === batch);
+                            if (
+                              !ref ||
+                              !confirm(
+                                "Vincular " + affected.length + " linhas a " + ref.code + " nesta simulação?",
+                              )
+                            )
+                              return;
+                            commit(
+                              {
+                                ...plan,
+                                rows: rows.map((r) =>
+                                  selected.has(r.key) && r.service !== batch
+                                    ? { ...r, service: batch, unit: ref.unit, cost: 0, qty: 0 }
+                                    : r,
+                                ),
+                              },
+                              "Seleção vinculada. Confira o rateio em Versões.",
+                            );
+                            select(new Set());
+                            linkBudget("");
+                          })
+                        }
+                      >
+                        Vincular seleção
+                      </button>
+                    </details>
+                  )}
+                  {table}
+                </>
+              ) : tab === 4 ? (
+                <>
+                  <h3>
+                    {kind === "lots"
+                      ? "Copiar lotes"
+                      : kind === "packs"
+                        ? "Copiar pacotes"
+                        : "Copiar de outro projeto ou versão"}
+                  </h3>
+                  <div className="pt-line">
+                    <select
+                      aria-label="Origem da cópia"
+                      value={source}
+                      onChange={(e) => {
+                        from(e.target.value);
+                        setCopy(null);
+                      }}
+                    >
+                      <option value="">Escolha a versão de origem</option>
+                      {data.sources.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      disabled={!source}
+                      onClick={() =>
+                        void work(async () => {
+                          setCopy(await copyPlanning(project, source));
+                        })
+                      }
+                    >
+                      Carregar lista
+                    </button>
+                  </div>
+                  {copy &&
+                    (kind ? (
+                      <CopyList key={source} {...actions} available={allLocations} source={copy} kind={kind} />
+                    ) : (
+                      copyOptions(copy)
+                    ))}
+                  {!kind && (
+                    <>
+                      <h3>Replicar atividades selecionadas · {affected.length}</h3>
+                      {!affected.length ? (
+                        <button onClick={() => show(3)}>Selecionar atividades</button>
+                      ) : (
+                        <>
+                          <p>
+                            {affected
+                              .slice(0, 4)
+                              .map((a) => a.lot + " · " + a.name)
+                              .join(" / ")}
+                            {affected.length > 4 ? " e mais " + (affected.length - 4) : ""}
+                          </p>
+                          {targets}
+                          <p>
+                            Serão copiados apenas os vínculos internos da seleção. Os novos serviços começam sem
+                            valor, quantidade e avanço.
+                          </p>
+                          <button
+                            className="primary"
+                            disabled={!destinations.length}
+                            onClick={() =>
+                              tryDo(() => {
+                                const p = replicate(plan, selected, destinations, date, pace, cal);
+                                commit(p, p.rows.length - rows.length + " linhas copiadas.", 3);
+                                select(new Set());
+                                focus("changed");
+                              })
+                            }
+                          >
+                            Replicar em {destinations.length} {destinations.length === 1 ? "lote" : "lotes"}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
+              ) : tab === 5 ? (
+                <>
+                  <h3>Importar cronograma</h3>
+                  <p>
+                    Use o Excel do Prevision com ID, pacote, lote, início e término. Inclua predecessoras e
+                    sucessoras para manter a sequência. O XML do MS Project usa a hierarquia pacote e lote.
+                  </p>
+                  <label className="pt-box">
+                    Excel, CSV ou XML · até 8 MB
+                    <input
+                      type="file"
+                      accept=".xlsx,.csv,.xml"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file)
+                          void work(async () => {
+                            imported(null);
+                            origin(file.name);
+                            imported(await readPlan(file, cal));
+                          });
+                      }}
+                    />
+                  </label>
+                  <button
+                    onClick={() => {
+                      const a = document.createElement("a");
+                      a.href =
+                        "data:text/csv;charset=utf-8," +
+                        encodeURIComponent(
+                          "\ufeffID;Pacote de trabalho;Serviço;Lote;Início;Fim;Predecessoras\n1;Estrutura;Fôrmas;Tipo 01;06/01/2027;07/01/2027;\n2;Estrutura;Armação;Tipo 01;08/01/2027;08/01/2027;1",
+                        );
+                      a.download = "modelo-cronograma.csv";
+                      a.click();
+                    }}
+                  >
+                    Baixar modelo CSV
+                  </button>
+                  {incoming && (
+                    <>
+                      <h3>{originLabel}</h3>
+                      <p>
+                        {incoming.inferred} vínculos com tipo e intervalo calculados pelas datas. Verifique os
+                        vínculos antes de reprogramar. O avanço do arquivo serve para consulta.
+                      </p>
+                      {copyOptions(incoming.plan, true)}
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h3>Salvar como nova versão</h3>
+                  {!budget.id && (
+                    <p>
+                      O salvamento de versões no Elos requer um orçamento base aprovado.{" "}
+                      <button onClick={exportXlsx}>Exportar Excel</button>
+                    </p>
+                  )}
+                  <div className="pt-fields">
+                    <label>
+                      Código
+                      <input value={code} onChange={(e) => identify(e.target.value)} />
+                    </label>
+                    <label>
+                      Revisão
+                      <input placeholder="Ex. R06" value={revision} onChange={(e) => revise(e.target.value)} />
+                    </label>
+                    <label>
+                      Nome
+                      <input value={name} onChange={(e) => rename(e.target.value)} />
+                    </label>
+                  </div>
+                  <label className="pt-check">
+                    <input type="checkbox" checked={sat} onChange={(e) => saturday(e.target.checked)} />
+                    Trabalhar aos sábados nos próximos lançamentos e simulações
+                  </label>
+                  <div className="pt-box">
+                    <strong>
+                      {br(min)} a {br(max)} · {rows.filter(changed).length} linhas novas ou modificadas
+                    </strong>
+                    <p>
+                      {adding.length} novos lotes · {additions.length} novos serviços no catálogo. As medições
+                      permanecem na versão de origem.
+                    </p>
+                    {(!!adding.length || !!additions.length) && (
+                      <details>
+                        <summary>Conferir novos cadastros</summary>
+                        {[
+                          ...adding.map((l) => l.code + " · " + l.name),
+                          ...additions.map((s) => s.code + " · " + s.description),
+                        ].map((v, i) => (
+                          <p key={i}>{v}</p>
+                        ))}
+                      </details>
+                    )}
+                    <p>
+                      {budget.code} · {budget.version} · {money(total)} orçados
+                    </p>
+                    <strong>
+                      {money(sum(plan))} distribuídos · {money(total - sum(plan))} de saldo
+                    </strong>
+                    <p>
+                      O rateio refaz a distribuição por serviço do orçamento, incluindo as cópias. Os itens sem
+                      vínculo ficam pendentes. Preserve os pesos originais quando já estiverem corretos.
+                    </p>
+                    <div className="pt-line">
+                      <select
+                        aria-label="Critério de rateio"
+                        value={index}
+                        onChange={(e) => setIndex(Number(e.target.value))}
+                      >
+                        <option value={0}>Partes iguais</option>
+                        <option value={1}>Proporcional aos dias úteis</option>
+                      </select>
+                      <button
+                        onClick={() =>
+                          tryDo(() => {
+                            if (
+                              confirm(
+                                "Redistribuir os custos e quantitativos dos serviços vinculados nesta simulação?",
+                              )
+                            )
+                              commit(
+                                allocate(plan, data.items, index === 1),
+                                "Rateio atualizado. Confira o saldo.",
+                              );
+                          })
+                        }
+                      >
+                        Refazer rateio
+                      </button>
+                    </div>
+                    <details>
+                      <summary>Conferir vínculos do orçamento</summary>
+                      {data.items.map((item, i) => (
+                        <div className="pt-line" key={i}>
+                          <span>
+                            {item.code} · {item.description}
+                          </span>
+                          <strong>
+                            {item.service_id && references.has(item.service_id)
+                              ? rows.filter((r) => r.service === item.service_id).length + " linhas"
+                              : "Sem vínculo"}{" "}
+                            · {money(Number(item.total_direct_cost))}
+                          </strong>
+                        </div>
+                      ))}
+                    </details>
+                  </div>
+                  <button
+                    className="primary"
+                    disabled={!budget.id || !revision.trim() || busy || sum(plan) > total + 0.001}
+                    onClick={write}
+                  >
+                    Salvar rascunho
+                  </button>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
-      {(notice || error || busy) && (
+      {!activeTab && (notice || error || busy) && (
         <div role={error ? "alert" : "status"} className={"pt-feedback " + (error ? "pt-error" : "")}>
           {busy ? "Processando…" : error || notice}
         </div>
       )}
-      <div className="pt-body" ref={body} inert={busy}>
-        {draft ? (
-          <PackageForm
-            pack={draft.pack}
-            position={draft.pos}
-            services={catalog}
-            create={data.catalog ? (s) => queue([...pending, s]) : undefined}
-            cancel={() => edit(null)}
-            apply={(p, pos, launchNow) =>
-              tryDo(() => {
-                const t = { ...p, name: p.name.trim() };
-                commit(
-                  changePackage(plan, draft.original, t, pos),
-                  "Pacote guardado na simulação.",
-                  launchNow ? 2 : 0,
-                );
-                choose(t.name);
-              })
-            }
-          />
-        ) : row ? (
-          <RowForm
-            key={row.key}
-            row={row}
-            plan={plan}
-            cal={cal}
-            services={catalog}
-            cancel={() => open(null)}
-            apply={(p, auto) =>
-              tryDo(() => commit(auto ? cascade(p, cal) : p, "Atividade atualizada na simulação."))
-            }
-          />
-        ) : tab === 0 ? (
-          <>
-            <div className="pt-line">
-              {find}
-              <button onClick={() => show(4)}>Copiar de outra obra</button>
-              <button className="primary" onClick={() => addPackage(emptyPackage())}>
-                + Criar pacote
-              </button>
-            </div>
-            <p>Cadastre os serviços uma vez e lance o pacote nos pavimentos desejados.</p>
-            {packs.map(
-              (p, i) =>
-                match(p.name + " " + p.steps.map((s) => s.name).join(" ")) && (
-                  <div key={p.name} className="pt-entry">
-                    <i style={{ background: p.color }} />
-                    <div>
-                      <strong>
-                        {i + 1} · {p.name}
-                      </strong>
-                      <small>
-                        {counts.get(p.name) ?? 0} {counts.get(p.name) === 1 ? "atividade" : "atividades"} ·{" "}
-                        {p.steps.length} {p.steps.length === 1 ? "serviço" : "serviços"}
-                        {p.steps.length > 1 &&
-                          " · " +
-                            p.steps
-                              .slice(0, 3)
-                              .map((s) => s.name)
-                              .join(p.auto ? " → " : " / ") +
-                            (p.steps.length > 3 ? " …" : "")}
-                      </small>
-                    </div>
-                    <button
-                      onClick={() => {
-                        choose(p.name);
-                        show(2);
-                      }}
-                    >
-                      Lançar
-                    </button>
-                    <button onClick={() => addPackage(p, p.name, i + 1)}>Editar</button>
-                    <button onClick={() => addPackage({ ...p, name: p.name + " (cópia)" })}>Duplicar</button>
-                    <button
-                      disabled={counts.has(p.name)}
-                      onClick={() =>
-                        tryDo(() =>
-                          commit({ ...plan, packs: packs.filter((x) => x !== p) }, "Modelo removido."),
-                        )
-                      }
-                    >
-                      Excluir
-                    </button>
-                  </div>
-                ),
-            )}
-          </>
-        ) : tab === 1 ? (
-          <>
-            <div className="pt-fields">
-              <label>
-                Nomes dos lotes · um por linha
-                <textarea
-                  placeholder={"Térreo\nTipo 01\nTipo 02"}
-                  value={bulk}
-                  onChange={(e) => enter(e.target.value)}
-                />
-              </label>
-              <label>
-                Grupo de replicação
-                <input placeholder="Ex. Tipos" value={group} onChange={(e) => groupBy(e.target.value)} />
-              </label>
-              <button
-                className="primary"
-                disabled={!bulk.trim()}
-                onClick={() =>
-                  tryDo(() => {
-                    const n = bulk
-                      .split(/\r?\n/)
-                      .map((s) => s.trim())
-                      .filter(Boolean);
-                    const fresh = fitLots(
-                      { ...plan, lots: [...allLocations, ...lots.filter((l) => !l.id)] },
-                      { ...blank(), lots: n.map((name) => ({ name, code: "", id: "", group: group.trim() })) },
-                    );
-                    commit({ ...plan, lots: lots.concat(fresh.lots) }, "Lotes incluídos na simulação.");
-                    enter("");
-                  })
-                }
-              >
-                + Adicionar lotes
-              </button>
-            </div>
-            {targets}
-            <div className="pt-line">
-              <button
-                disabled={!destinations.length}
-                onClick={() =>
-                  tryDo(() =>
-                    commit(
-                      {
-                        ...plan,
-                        lots: lots.map((l) =>
-                          destinations.includes(l.name) ? { ...l, group: group.trim() } : l,
-                        ),
-                      },
-                      "Grupo atualizado.",
-                    ),
-                  )
-                }
-              >
-                Aplicar grupo à seleção
-              </button>
-              <button
-                disabled={!destinations.length || rows.some((r) => destinations.includes(r.lot))}
-                onClick={() =>
-                  tryDo(() => {
-                    commit(
-                      { ...plan, lots: lots.filter((l) => !destinations.includes(l.name)) },
-                      "Removidos somente desta simulação.",
-                    );
-                    setLots([]);
-                  })
-                }
-              >
-                Retirar lotes vazios
-              </button>
-            </div>
-            {lots.map((l, i) => (
-              <div className="pt-entry" key={l.name}>
-                <div>
-                  <strong>
-                    {i + 1} · {l.name}
-                  </strong>
-                  <small>
-                    {l.code} · {l.group || "Não agrupado"} {l.id ? "" : " · novo"}
-                  </small>
-                </div>
-                {[-1, 1].map((j) => (
-                  <button
-                    key={j}
-                    disabled={!lots[i + j]}
-                    onClick={() =>
-                      tryDo(() => {
-                        const list = lots.slice();
-                        list.splice(i, 1);
-                        list.splice(i + j, 0, l);
-                        commit({ ...plan, lots: list }, "Ordem atualizada.");
-                      })
-                    }
-                  >
-                    {j < 0 ? "↑ Subir" : "↓ Descer"}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </>
-        ) : tab === 2 ? (
-          <>
-            <label>
-              Pacote de trabalho
-              <select value={current?.name ?? ""} onChange={(e) => choose(e.target.value)}>
-                {packs.map((t) => (
-                  <option key={t.name}>{t.name}</option>
-                ))}
-              </select>
-            </label>
-            {!current ? (
-              <button onClick={() => show(0)}>Criar primeiro pacote</button>
-            ) : (
-              <>
-                <p>
-                  {current.steps.map((x) => x.name + " · " + x.days + " d").join(" / ") ||
-                    "Uma atividade por lote"}
-                </p>
-                {targets}
-                <label className="pt-check">
-                  <input type="checkbox" checked={chain} onChange={(e) => link(e.target.checked)} />
-                  Vincular a última etapa de um lote à primeira do próximo
-                </label>
-                <button
-                  className="primary"
-                  disabled={!destinations.length}
-                  onClick={() =>
-                    tryDo(() => {
-                      if (
-                        rows.some((r) => r.pack === current.name && destinations.includes(r.lot)) &&
-                        !confirm("Este pacote já existe em alguns lotes. Adicionar outra ocorrência sem custo?")
-                      )
-                        return;
-                      const p = launch(plan, current, destinations, date, pace, cal, chain);
-                      commit(
-                        p,
-                        p.rows.length - rows.length + " linhas lançadas. Confira o rateio em Versões.",
-                        3,
-                      );
-                      focus("changed");
-                    })
-                  }
-                >
-                  Lançar em {destinations.length} {destinations.length === 1 ? "lote" : "lotes"}
-                </button>
-              </>
-            )}
-          </>
-        ) : tab === 3 || tab === 6 ? (
-          <>
-            {tab === 6 && (
-              <>
-                <div className="pt-line">
-                  <button
-                    onClick={() => {
-                      focus("late");
-                      jump(0);
-                    }}
-                  >
-                    {rows.filter(late).length} atrasadas
-                  </button>
-                  <button
-                    onClick={() => {
-                      focus("risk");
-                      jump(0);
-                    }}
-                  >
-                    {rows.filter((r) => r.risk).length} restrições
-                  </button>
-                  <button
-                    onClick={() => {
-                      focus("mark");
-                      jump(0);
-                    }}
-                  >
-                    {rows.filter((r) => r.milestone).length} marcos
-                  </button>
-                  <button
-                    onClick={() =>
-                      tryDo(() => {
-                        const p = cascade(plan, cal);
-                        commit(
-                          p,
-                          p.rows.filter((r, i) => r.start !== rows[i].start).length +
-                            " atividades reposicionadas na simulação.",
-                        );
-                        focus("changed");
-                      })
-                    }
-                  >
-                    Reprogramação automática
-                  </button>
-                </div>
-                <p>
-                  O avanço é o da origem. A reprogramação empurra as sucessoras conforme os vínculos. Use
-                  Desfazer para voltar.
-                </p>
-                <div className="pt-line">
-                  {base?.status === "approved" && (
-                    <a href={"/execucao/cronograma?baseline=" + base.id} target="_blank" rel="noreferrer">
-                      Medições e histórico ↗
-                    </a>
-                  )}
-                  <a href="/engenharia/cronograma" target="_blank" rel="noreferrer">
-                    Equipes e calendário ↗
-                  </a>
-                  <button
-                    onClick={() =>
-                      void work(async () => {
-                        const blob = await exportPlan(plan);
-                        const href = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = href;
-                        a.download = "cronograma-" + code + ".xlsx";
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(href), 3000);
-                      })
-                    }
-                  >
-                    Exportar Excel
-                  </button>
-                </div>
-              </>
-            )}
-            {controls}
-            <div className="pt-line">
-              <span>{affected.length} selecionadas</span>
-              <button disabled={!affected.length} onClick={() => select(new Set())}>
-                Limpar
-              </button>
-              <button
-                disabled={!affected.length}
-                onClick={() => {
-                  at(affected.map((r) => r.start).sort()[0]);
-                  show(4);
-                }}
-              >
-                Replicar seleção
-              </button>
-              <button
-                disabled={!affected.length}
-                onClick={() =>
-                  tryDo(() => {
-                    if (
-                      confirm("Retirar " + affected.length + " linhas e seus vínculos apenas desta simulação?")
-                    ) {
-                      commit(remove(plan, selected), "Seleção removida.");
-                      select(new Set());
-                    }
-                  })
-                }
-              >
-                Excluir em massa
-              </button>
-            </div>
-            {!!affected.length && (
-              <details className="pt-box">
-                <summary>Vincular seleção ao orçamento</summary>
-                <p>
-                  A troca de serviço zera a quantidade e o custo das linhas alteradas na simulação. Refaça o
-                  rateio em Versões.
-                </p>
-                <label>
-                  Serviço do orçamento
-                  <select value={batch} onChange={(e) => linkBudget(e.target.value)}>
-                    <option value="">Escolha um serviço</option>
-                    {data.items.map(
-                      (item, i) =>
-                        item.service_id &&
-                        names.has(item.service_id) && (
-                          <option key={i} value={item.service_id}>
-                            {item.code} · {item.description}
-                          </option>
-                        ),
-                    )}
-                  </select>
-                </label>
-                <button
-                  disabled={!batch}
-                  onClick={() =>
-                    tryDo(() => {
-                      const ref = catalog.find((s) => s.id === batch);
-                      if (
-                        !ref ||
-                        !confirm("Vincular " + affected.length + " linhas a " + ref.code + " nesta simulação?")
-                      )
-                        return;
-                      commit(
-                        {
-                          ...plan,
-                          rows: rows.map((r) =>
-                            selected.has(r.key) && r.service !== batch
-                              ? { ...r, service: batch, unit: ref.unit, cost: 0, qty: 0 }
-                              : r,
-                          ),
-                        },
-                        "Seleção vinculada. Confira o rateio em Versões.",
-                      );
-                      select(new Set());
-                      linkBudget("");
-                    })
-                  }
-                >
-                  Vincular seleção
-                </button>
-              </details>
-            )}
-            {table}
-          </>
-        ) : tab === 4 ? (
-          <>
-            <h3>Copiar lista de outro projeto ou versão</h3>
-            <div className="pt-line">
-              <select
-                aria-label="Origem da cópia"
-                value={source}
-                onChange={(e) => {
-                  from(e.target.value);
-                  setCopy(null);
-                }}
-              >
-                <option value="">Escolha a versão de origem</option>
-                {data.sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                disabled={!source}
-                onClick={() =>
-                  void work(async () => {
-                    setCopy(await copyPlanning(project, source));
-                  })
-                }
-              >
-                Carregar lista
-              </button>
-            </div>
-            {copy && copyOptions(copy)}
-            <h3>Replicar atividades selecionadas · {affected.length}</h3>
-            {!affected.length ? (
-              <button onClick={() => show(3)}>Selecionar atividades</button>
-            ) : (
-              <>
-                <p>
-                  {affected
-                    .slice(0, 4)
-                    .map((a) => a.lot + " · " + a.name)
-                    .join(" / ")}
-                  {affected.length > 4 ? " e mais " + (affected.length - 4) : ""}
-                </p>
-                {targets}
-                <p>
-                  Serão copiados apenas os vínculos internos da seleção. Os novos serviços começam sem valor,
-                  quantidade e avanço.
-                </p>
-                <button
-                  className="primary"
-                  disabled={!destinations.length}
-                  onClick={() =>
-                    tryDo(() => {
-                      const p = replicate(plan, selected, destinations, date, pace, cal);
-                      commit(p, p.rows.length - rows.length + " linhas copiadas.", 3);
-                      select(new Set());
-                      focus("changed");
-                    })
-                  }
-                >
-                  Replicar em {destinations.length} {destinations.length === 1 ? "lote" : "lotes"}
-                </button>
-              </>
-            )}
-          </>
-        ) : tab === 5 ? (
-          <>
-            <h3>Importar cronograma</h3>
-            <p>
-              Use o Excel do Prevision com ID, pacote, lote, início e término. Inclua predecessoras e sucessoras
-              para manter a sequência. O XML do MS Project usa a hierarquia pacote e lote.
-            </p>
-            <label className="pt-box">
-              Excel, CSV ou XML · até 8 MB
-              <input
-                type="file"
-                accept=".xlsx,.csv,.xml"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (file)
-                    void work(async () => {
-                      imported(null);
-                      origin(file.name);
-                      imported(await readPlan(file, cal));
-                    });
-                }}
-              />
-            </label>
-            <button
-              onClick={() => {
-                const a = document.createElement("a");
-                a.href =
-                  "data:text/csv;charset=utf-8," +
-                  encodeURIComponent(
-                    "\ufeffID;Pacote de trabalho;Serviço;Lote;Início;Fim;Predecessoras\n1;Estrutura;Fôrmas;Tipo 01;06/01/2027;07/01/2027;\n2;Estrutura;Armação;Tipo 01;08/01/2027;08/01/2027;1",
-                  );
-                a.download = "modelo-cronograma.csv";
-                a.click();
-              }}
-            >
-              Baixar modelo CSV
-            </button>
-            {incoming && (
-              <>
-                <h3>{originLabel}</h3>
-                <p>
-                  {incoming.inferred} vínculos com tipo e intervalo calculados pelas datas. Verifique os
-                  vínculos antes de reprogramar. O avanço do arquivo serve para consulta.
-                </p>
-                {copyOptions(incoming.plan, true)}
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <h3>Salvar como nova versão</h3>
-            <div className="pt-fields">
-              <label>
-                Código
-                <input value={code} onChange={(e) => identify(e.target.value)} />
-              </label>
-              <label>
-                Revisão
-                <input placeholder="Ex. R06" value={revision} onChange={(e) => revise(e.target.value)} />
-              </label>
-              <label>
-                Nome
-                <input value={name} onChange={(e) => rename(e.target.value)} />
-              </label>
-            </div>
-            <label className="pt-check">
-              <input type="checkbox" checked={sat} onChange={(e) => saturday(e.target.checked)} />
-              Trabalhar aos sábados nos próximos lançamentos e simulações
-            </label>
-            <div className="pt-box">
-              <strong>
-                {br(min)} a {br(max)} · {rows.filter(changed).length} linhas novas ou modificadas
-              </strong>
-              <p>
-                {adding.length} novos lotes · {additions.length} novos serviços no catálogo. As medições
-                permanecem na versão de origem.
-              </p>
-              {(!!adding.length || !!additions.length) && (
-                <details>
-                  <summary>Conferir novos cadastros</summary>
-                  {[
-                    ...adding.map((l) => l.code + " · " + l.name),
-                    ...additions.map((s) => s.code + " · " + s.description),
-                  ].map((v, i) => (
-                    <p key={i}>{v}</p>
-                  ))}
-                </details>
-              )}
-              <p>
-                {budget.code} · {budget.version} · {money(total)} orçados
-              </p>
-              <strong>
-                {money(sum(plan))} distribuídos · {money(total - sum(plan))} de saldo
-              </strong>
-              <p>
-                O rateio refaz a distribuição por serviço do orçamento, incluindo as cópias. Os itens sem
-                vínculo ficam pendentes. Preserve os pesos originais quando já estiverem corretos.
-              </p>
-              <div className="pt-line">
-                <select
-                  aria-label="Critério de rateio"
-                  value={index}
-                  onChange={(e) => setIndex(Number(e.target.value))}
-                >
-                  <option value={0}>Partes iguais</option>
-                  <option value={1}>Proporcional aos dias úteis</option>
-                </select>
-                <button
-                  onClick={() =>
-                    tryDo(() => {
-                      if (
-                        confirm(
-                          "Redistribuir os custos e quantitativos dos serviços vinculados nesta simulação?",
-                        )
-                      )
-                        commit(allocate(plan, data.items, index === 1), "Rateio atualizado. Confira o saldo.");
-                    })
-                  }
-                >
-                  Refazer rateio
-                </button>
-              </div>
-              <details>
-                <summary>Conferir vínculos do orçamento</summary>
-                {data.items.map((item, i) => (
-                  <div className="pt-line" key={i}>
-                    <span>
-                      {item.code} · {item.description}
-                    </span>
-                    <strong>
-                      {item.service_id && references.has(item.service_id)
-                        ? rows.filter((r) => r.service === item.service_id).length + " linhas"
-                        : "Sem vínculo"}{" "}
-                      · {money(Number(item.total_direct_cost))}
-                    </strong>
-                  </div>
-                ))}
-              </details>
-            </div>
-            <button
-              className="primary"
-              disabled={!revision.trim() || busy || sum(plan) > total + 0.001}
-              onClick={write}
-            >
-              Salvar rascunho
-            </button>
-          </>
-        )}
-      </div>
       <footer>
-        <span>Simulação · {money(sum(plan))}</span>
-        {tab !== 7 && (
-          <button className="primary" disabled={!!draft || !!row || busy} onClick={() => show(7)}>
-            Conferir e salvar
+        <span>{summary(plan)}</span>
+        <small>
+          {budget.id
+            ? "Simulação · " + money(sum(plan))
+            : "Prévia sem orçamento · exporte em Excel para guardar"}
+        </small>
+        <button disabled={busy || !!row || !!draft} onClick={() => navigate(-1)}>
+          Linha de balanço
+        </button>
+        {!activeTab && (
+          <button className="primary" onClick={() => openMenu(2)}>
+            + Criar atividade
           </button>
         )}
       </footer>

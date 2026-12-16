@@ -385,7 +385,7 @@ export function ScheduleBoard(grid: BoardProps) {
                   }} />}
                   {ghost && <i className="sb-origin" style={{ left, top, width: w }} />}
                   <button type="button" onContextMenu={e=>{if(grid.onPackage){e.preventDefault();grid.onPackage(task.members.map(m=>m.code))}}}
-                    title={title+(task.restriction?" · Restrição: "+task.restriction:"")+(grid.onPackage?" · Clique direito para copiar":"")} aria-label={title} data-movable={editable}
+                    title={title+(task.restriction?" · Restrição: "+task.restriction:"")+(grid.onPackage?" · Clique direito para editar ou copiar":"")} aria-label={title} data-movable={editable}
                     className={`sb-bar${ghost ? " sb-ghost" : ""}`} data-size={task.members.length}
                     style={{ top, left: ghost ? x(a) : left, width: barWidth, backgroundColor: visual.color, color: visual.textColor }}
                     onPointerDown={e => begin(e, task)} onPointerMove={move} onPointerUp={e => release(e, task)}

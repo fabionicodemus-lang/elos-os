@@ -4,6 +4,8 @@ import {
   next,
   valid,
   step,
+  clipboardRows,
+  sequential,
   clean,
   workdaysBetween,
   type Edge,
@@ -261,6 +263,17 @@ export function PackageForm({
 }) {
   const [p, set] = useState(pack),
     [pos, setPos] = useState(position);
+  const [entry, type] = useState<string | null>(null);
+  const [manual, linksMode] = useState(!pack.auto);
+  function withServices() {
+    const names = clipboardRows(entry ?? "");
+    return { ...p, name: p.name.trim(), steps: p.steps.concat(names.map((n) => step(n))) };
+  }
+  function append() {
+    if (!entry?.trim()) return;
+    set(withServices());
+    type("");
+  }
   function move(i: number, to: number | null) {
     const order = p.steps.map((_, j) => j);
     order.splice(i, 1);
@@ -272,31 +285,43 @@ export function PackageForm({
   }
   return (
     <>
-      <div className="pt-fields">
-        <NumberBox label="Posição na lista" value={pos} min={1} max={12000} on={setPos} />
-        <label>
-          Nome do pacote
-          <input
-            value={p.name}
-            placeholder="EST - Estrutura"
-            onChange={(e) => set({ ...p, name: e.target.value })}
-          />
-        </label>
-        <label>
-          Cor de identificação
-          <input type="color" value={p.color} onChange={(e) => set({ ...p, color: e.target.value })} />
-        </label>
+      <div className="pg-save">
+        <button onClick={cancel}>Voltar</button>
+        <button className="primary" disabled={!p.name.trim()} onClick={() => apply(withServices(), pos, false)}>
+          Salvar
+        </button>
       </div>
+      <NumberBox label="Posição na lista" value={pos} min={1} max={12000} on={setPos} />
+      <label>
+        Nome
+        <input
+          autoFocus
+          value={p.name}
+          placeholder="Nome do pacote de trabalho"
+          onChange={(e) => set({ ...p, name: e.target.value })}
+        />
+      </label>
       <div className="pt-line">
-        <h3>Serviços · {p.steps.length}</h3>
-        <button onClick={() => set({ ...p, steps: p.steps.concat(step()) })}>+ Adicionar serviço</button>
+        <h3>Serviços</h3>
+        <button disabled={entry !== null} onClick={() => type("")}>
+          Adicionar
+        </button>
       </div>
       <label className="pt-check">
-        <input type="checkbox" checked={p.auto} onChange={(e) => set({ ...p, auto: e.target.checked })} />
-        Dependências automáticas em sequência
+        <input
+          type="checkbox"
+          role="switch"
+          checked={p.auto}
+          onChange={(e) => {
+            const auto = e.target.checked;
+            linksMode(!auto);
+            set({ ...p, auto, links: auto ? p.links : sequential(p.steps.length) });
+          }}
+        />
+        Dependências automáticas
       </label>
       {p.steps.map((s, i) => (
-        <details key={i} open={!pack.steps[i]} className="pt-box">
+        <details key={i} className="pt-box">
           <summary>
             {i + 1} · {s.name || "Novo serviço"} · {s.days || 0} d
           </summary>
@@ -317,30 +342,113 @@ export function PackageForm({
           </div>
         </details>
       ))}
-      {!p.auto && p.steps.length > 1 && (
+      {entry !== null && (
+        <div className="pt-box">
+          <label>
+            Escreva o nome do serviço
+            <input
+              autoFocus
+              value={entry}
+              placeholder="Nome do serviço"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  append();
+                }
+              }}
+              onPaste={(e) => {
+                const list = clipboardRows(e.clipboardData.getData("text"));
+                if (list.length > 1) {
+                  e.preventDefault();
+                  set({ ...p, steps: p.steps.concat(list.map((n) => step(n))) });
+                  type("");
+                }
+              }}
+              onChange={(e) => type(e.target.value)}
+            />
+          </label>
+          <small>Enter adiciona o serviço. Para incluir vários, cole uma coluna do Excel.</small>
+          <div className="pt-line">
+            <button onClick={() => type(null)}>Sair</button>
+            <button disabled={!entry.trim()} className="primary" onClick={append}>
+              Adicionar
+            </button>
+          </div>
+        </div>
+      )}
+      {!manual && (
+        <>
+          <div className="pt-line">
+            <h3>Dependências entre serviços</h3>
+            <button
+              disabled={p.steps.length < 2}
+              onClick={() => {
+                linksMode(true);
+                set({ ...p, auto: false, links: sequential(p.steps.length) });
+              }}
+            >
+              Adicionar
+            </button>
+          </div>
+          {p.steps.length < 2 ? (
+            <p>Não há dependências entre serviços cadastrados.</p>
+          ) : (
+            <p>{p.steps.map((x) => x.name).join(" → ")}</p>
+          )}
+        </>
+      )}
+      {manual && p.steps.length > 1 && (
         <Dependencies
           links={p.links}
           options={p.steps.map((x, i) => ({ key: String(i), name: i + 1 + " · " + x.name }))}
           on={(links) => set({ ...p, links })}
         />
       )}
+      <details>
+        <summary>Checklist de conferência</summary>
+        <label>
+          Um item por linha
+          <textarea value={p.checklist} onChange={(e) => set({ ...p, checklist: e.target.value })} />
+        </label>
+      </details>
       <label>
-        Checklist de conferência · um item por linha
-        <textarea value={p.checklist} onChange={(e) => set({ ...p, checklist: e.target.value })} />
+        Cor de identificação
+        <input type="color" value={p.color} onChange={(e) => set({ ...p, color: e.target.value })} />
       </label>
-      <p>O modelo será usado nos novos lançamentos. As atividades existentes preservam serviços e datas.</p>
-      <div className="pt-line">
-        <button onClick={cancel}>Voltar</button>
-        <button onClick={() => apply(p, pos, false)}>Guardar pacote</button>
-        <button className="primary" onClick={() => apply(p, pos, true)}>
-          Guardar e lançar
-        </button>
+      <div className="pg-palette">
+        {[
+          "#008780",
+          "#3877b6",
+          "#6847ac",
+          "#963369",
+          "#cb512d",
+          "#eea735",
+          "#8ab23a",
+          "#487760",
+          "#364e60",
+        ].map((c) => (
+          <button
+            key={c}
+            aria-label={"Cor " + c}
+            style={{ background: c }}
+            aria-pressed={p.color === c}
+            onClick={() => set({ ...p, color: c })}
+          />
+        ))}
       </div>
+      <p>
+        Alterações nos serviços valem para os próximos lançamentos. Abra um serviço para ajustar duração, equipe
+        ou catálogo.
+      </p>
+      <button disabled={!p.name.trim()} onClick={() => apply(withServices(), pos, true)}>
+        Salvar e lançar
+      </button>
     </>
   );
 }
 export function RowForm({
   row,
+  dependenciesFirst,
   plan,
   services,
   cal,
@@ -348,6 +456,7 @@ export function RowForm({
   cancel,
 }: {
   row: Row;
+  dependenciesFirst: boolean;
   plan: Plan;
   services: Service[];
   cal: Calendar;
@@ -372,6 +481,23 @@ export function RowForm({
   const options = plan.rows.map((x) => ({ key: x.key, name: x.lot + " · " + x.name + " · " + x.key }));
   const successors = new Set(plan.edges.filter((e) => e.from === row.key).map((e) => e.to));
   const checklist = plan.packs.find((p) => p.name === r.pack)?.checklist;
+  const dependencies = (
+    <>
+      <Dependencies options={options} successor={r.key} links={links} on={setLinks} />
+      <details>
+        <summary>Sucessoras · {successors.size}</summary>
+        {options
+          .filter((o) => successors.has(o.key))
+          .map((x) => (
+            <p key={x.key}>{x.name}</p>
+          ))}
+      </details>
+      <label className="pt-check">
+        <input type="checkbox" checked={auto} onChange={(e) => chain(e.target.checked)} />
+        Reprogramar a rede respeitando as dependências
+      </label>
+    </>
+  );
   return (
     <>
       <div className="pt-line">
@@ -380,6 +506,7 @@ export function RowForm({
         </h3>
         <span>{r.progress != null ? "Avanço de origem " + r.progress + "%" : ""}</span>
       </div>
+      {dependenciesFirst && dependencies}
       <div className="pt-fields">
         <label>
           Lote
@@ -423,19 +550,7 @@ export function RowForm({
         Observações
         <textarea value={r.notes} onChange={(e) => patch({ notes: e.target.value })} />
       </label>
-      <Dependencies options={options} successor={r.key} links={links} on={setLinks} />
-      <details>
-        <summary>Sucessoras · {successors.size}</summary>
-        {options
-          .filter((o) => successors.has(o.key))
-          .map((x) => (
-            <p key={x.key}>{x.name}</p>
-          ))}
-      </details>
-      <label className="pt-check">
-        <input type="checkbox" checked={auto} onChange={(e) => chain(e.target.checked)} />
-        Reprogramar a rede respeitando as dependências
-      </label>
+      {!dependenciesFirst && dependencies}
       <div className="pt-line">
         <button onClick={cancel}>Voltar</button>
         <button
@@ -451,7 +566,7 @@ export function RowForm({
             )
           }
         >
-          Aplicar na simulação
+          Salvar
         </button>
       </div>
     </>
