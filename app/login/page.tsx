@@ -1,3 +1,4 @@
+import { drawingKey } from "@/app/engenharia/projetos/common";
 import { requestPasswordReset, signup, updatePassword } from "./actions";
 
 export default async function LoginPage({
@@ -9,6 +10,7 @@ export default async function LoginPage({
     recovery?: string;
     from?: string;
     expired?: string;
+    prancha?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -75,6 +77,7 @@ export default async function LoginPage({
           </form>
         ) : (
           <form className="auth-form" action="/api/auth/login" method="post">
+            {drawingKey(params.prancha) && <input type="hidden" name="prancha" value={drawingKey(params.prancha)} />}
             <label>
               E-mail
               <input name="email" type="email" autoComplete="email" required />

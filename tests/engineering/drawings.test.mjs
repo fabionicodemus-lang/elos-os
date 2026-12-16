@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+
+test("Projetos e revisões — PostgreSQL", async t=>{
+ const db = new PGlite();
+ t.after(()=>db.close());
+ const [c,p,other,second,b,owner,member,outsider,admin,viewer]=Array.from({length:10},()=>randomUUID());
+ const query=async(sql,args=[])=>(await db.query(sql,args)).rows[0].v;
+ const as=async id=>db.exec("set demo.uid='"+id+"'");
+ const read=(opts={},project=p,company=c)=>query("select drawing_read($1,$2,$3) v",[company,project,JSON.stringify(opts)]);
+ const command=(op,args,project=p)=>query("select drawing_command($1,$2,$3,$4) v",[c,project,op,JSON.stringify(args)]);
+ await db.exec(`
+ create role authenticated; create role anon; create role service_role; create schema auth;
+ create function auth.uid() returns uuid language sql as $$select current_setting('demo.uid')::uuid$$;
+ create table companies(id uuid primary key);
+ create table projects(id uuid primary key,company_id uuid,status text,name text);
+ create table profiles(id uuid primary key,full_name text,email text);
+ create table roles(id uuid primary key,company_id uuid,key text,status text);
+ create table permissions(key text primary key,module text,action text,description text);
+ create table role_permissions(role_id uuid,permission_key text,allowed boolean);
+ create table company_memberships(company_id uuid,user_id uuid,role_id uuid,status text);
+ create table project_memberships(user_id uuid,project_id uuid);
+ insert into companies values('${c}'),('${other}');
+ insert into projects values('${p}','${c}','active','A'),('${second}','${c}','planning','B'),('${b}','${other}','active','C');
+ insert into roles values('${admin}','${c}','owner','active'),('${viewer}','${c}','obra','active');
+ insert into company_memberships values('${c}','${owner}','${admin}','active'),('${c}','${member}','${viewer}','active');
+ insert into profiles values('${owner}','Engenharia',''),('${member}','Mestre','');
+ insert into role_permissions values('${viewer}','drawings.view',true);
+ insert into project_memberships values('${member}','${p}');`);
+ await db.exec(readFileSync("supabase/migrations/20261216150000_engineering_drawings.sql","utf8"));
+ await db.exec("set role authenticated");
+ await as(owner);
+ assert.equal((await read()).stats.total,0);
+ const design=await command("design",{name:"Estrutura",designer:"Exemplo",discipline:"Concreto",folder:"https://drive.google.com/folders/demo"});
+ const sheet=await command("sheet",{design,code:"est-01",title:"Laje tipo",due:"2021-01-01"});
+ const detail=()=>read({sheet});
+ const link="https://drive.google.com/file/d/demo/view";
+ await t.test("Acesso por empresa, obra, função e sessão",async()=>{
+   await assert.rejects(command("sheet",{design,code:"01",title:"Exemplo"},second),/foreign key/);
+   await assert.rejects(read({},b,other),/denied/);
+   await assert.rejects(read({sheet},second),/denied/);
+   await assert.rejects(db.query("select * from eng_docs.issues"),/permission denied/);
+   await as(outsider);
+   assert.equal(await query("select drawing_location($1) v",[sheet]),null);
+   await assert.rejects(detail(),/denied/);
+   await as(member);
+   await assert.rejects(read({},second),/denied/);
+   await assert.rejects(command("submit",{sheet,link,changes:"Teste"}),/denied/);
+   await db.exec("reset role;set role anon");
+   await assert.rejects(read(),/permission denied/);
+   await db.exec("reset role;set role authenticated"); await as(owner);
+ });
+ await t.test("Cadastro, endereços HTTPS e restrição de revisão pendente",async()=>{
+   assert.equal((await read({tab:"designs"})).rows[0].total,1);
+   assert.equal((await read({tab:"open"})).stats.late,1);
+   for(const url of ["javascript:alert(1)","http://teste.com","https://foo@bar.com/test","https://site.com/x?access_token=abc"])
+     await assert.rejects(command("submit",{sheet,link:url,changes:"Teste"}),/check constraint/);
+   await command("submit",{sheet,initial:2,link,changes:"Primeira versão recebida"});
+   await assert.rejects(command("submit",{sheet,link,changes:"Dupla"}),/pending/);
+   assert.equal((await read({tab:"review"})).rows[0].latest,2);
+   await as(member);
+   const data=await detail();
+   assert.equal(data.sheet.pendingLink,null);assert.equal(data.history[0].link,null);
+   await assert.rejects(command("approve",{sheet,issue:data.sheet.pending}),/denied/);
+   await as(owner);
+ });
+ const issue=(await detail()).sheet.pending;
+ await t.test("Aprovação, distribuição e ciência exclusiva do destinatário",async()=>{
+   await command("approve",{sheet,issue});
+   await assert.rejects(command("approve",{sheet,issue}),/stale/);
+   await assert.rejects(command("send",{sheet,issue,recipients:[member,outsider]}),/recipient/);
+   assert.equal((await detail()).receipts.length,0);
+   await command("send",{sheet,issue,recipients:[member,member]});
+   await assert.rejects(command("ack",{sheet,issue}),/stale/);
+   await as(member);assert.equal((await read({tab:"inbox"})).inbox,1);
+   await command("ack",{sheet,issue});assert.equal((await read()).inbox,0);
+   await as(owner);assert.equal((await detail()).history[0].confirmed,1);
+ });
+ await t.test("R03 em análise mantém R02 e, ao aprovar, notifica novamente e identifica cópia obsoleta",async()=>{
+   await assert.rejects(command("submit",{sheet,link,changes:"repetida"}),/reused_link/);
+   await command("submit",{sheet,link:"https://example.org/r3.pdf",changes:"Viga V5"});
+   const before=(await detail()).sheet;
+   assert.equal(before.current,issue);assert.equal(before.pendingSeq,3);
+   await command("approve",{sheet,issue:before.pending});
+   await as(member);
+   const check=await read({sheet,copy:issue});
+   assert.equal(check.inbox,1);assert.equal(check.sheet.seq,3);assert.equal(check.sheet.scanSeq,2);
+   assert.equal(check.history[1].state,"superseded");assert.equal(check.history[1].link,null);
+   await assert.rejects(command("ack",{sheet,issue}),/stale/);
+   await as(owner);
+ });
+ await t.test("Devolução motivada mantém a vigente e a trilha",async()=>{
+   await command("submit",{sheet,link:"https://example.org/r4.pdf",changes:"Ajustes"});
+   const next=(await detail()).sheet.pending;
+   await assert.rejects(command("return",{sheet,issue:next}),/reason/);
+   await command("return",{sheet,issue:next,reason:"Rever cotas"});
+   const d=await detail();
+   assert.equal(d.sheet.seq,3);assert.equal(d.history[0].reason,"Rever cotas");
+   assert.equal((await read({q:"EST-01",tab:"open"})).rows.length,1);
+   assert.equal((await read({tab:"distribution"})).rows[0].waiting,true);
+ });
+});

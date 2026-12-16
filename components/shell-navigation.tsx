@@ -79,12 +79,14 @@ function buildNavigationGroups(groups: ShellNavigationGroup[], pathname: string)
     ],
   };
 
+  const drawings = findItem(engineering, "/engenharia/projetos");
   const preconstruction: ShellNavigationGroup = {
     key: "preconstruction",
     label: "Pré-Obra",
     icon: "♙",
     active: Boolean(engineering?.active) && !pathname.startsWith("/engenharia/custo-orcamento"),
     items: [
+      ...(drawings ? [compactItem(drawings.label, "/engenharia/projetos", drawings, pathname)] : []),
       compactItem("Orçamento", "/engenharia/orcamentos", findItem(engineering, "/engenharia/orcamentos"), pathname),
       compactItem("Cronograma", "/engenharia/cronograma", findItem(engineering, "/engenharia/cronograma"), pathname),
       compactItem("Planejamento de Contratações", "/engenharia/plano-contratacoes", findItem(engineering, "/engenharia/plano-contratacoes"), pathname),
