@@ -1,3 +1,4 @@
+import type { Layout } from "./planning";
 import { formatTeams, teamPeaks } from "./schedule-teams";
 import { loadScheduleData, scheduleToday } from "./schedule-data";
 import "./schedule-board.css";
@@ -39,14 +40,23 @@ export default async function EngineeringSchedulePage({ searchParams }: {
   const selectedBaseline = baselines.find((item) => item.id === params.baseline) ?? baselines.find((item) => item.status === "approved") ?? baselines.find((item) => item.status !== "archived") ?? baselines[0] ?? null;
   const today = scheduleToday();
   const grid = projectId && selectedBaseline ? await loadScheduleData(supabase, companyId, projectId, selectedBaseline, today) : null;
-  const activities = grid?.activities ?? [];
+  const layoutResult = selectedBaseline?.notes?.startsWith("Planejamento por pacotes.")
+    ? await supabase.from("engineering_schedule_baselines").select("planning_model").eq("company_id",companyId).eq("project_id",projectId!).eq("id",selectedBaseline.id).single()
+    : null;
+  const model = layoutResult?.data?.planning_model as Layout | null;
+  const colors = new Map(model?.packs?.map(p => [p.name, p.color]));
+  const activities = (grid?.activities ?? []).map(a => {
+    const item = model?.details?.[a.code];
+    return item?.pack ? {...a, packageName:item.pack, packageColor: colors.get(item.pack), milestone:item.milestone, restriction:item.risk} : a;
+  });
   const dependencies = grid?.dependencies ?? [];
   const blocking = baselinesResult.error ? "linhas de base"
     : grid?.failure === "atividades" || grid?.failure === "medições" ? grid.failure : null;
-  const incomplete = [grid?.failure, servicesResult.error && "serviços", locationsResult.error && "locais"]
+  const incomplete = [layoutResult?.error && "pacotes", grid?.failure, servicesResult.error && "serviços", locationsResult.error && "locais"]
     .filter(Boolean).join(", ");
   const services = servicesResult.error ? [] : servicesResult.data;
-  const locations = locationsResult.error ? [] : locationsResult.data;
+  const order = new Map(model?.lots?.map((l,i) => [l.id,i]));
+  const locations = locationsResult.error ? [] : locationsResult.data.slice().sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity));
   const canManage = !incomplete && manageResult.data === true && selectedBaseline?.status !== "archived" && selectedBaseline?.status !== "approved";
   const canMove = !incomplete && (selectedBaseline?.status === "approved" ? executionResult.data === true : canManage);
   const context = project ? `${project.code ? `${project.code} · ` : ""}${project.name}` : "Selecione uma obra";
@@ -82,7 +92,7 @@ export default async function EngineeringSchedulePage({ searchParams }: {
       {projectId && !blocking ? <SchedulePrevisionWorkbench
         key={`${selectedBaseline?.id ?? projectId}-${params.service ?? ""}`} canCreate={!incomplete && manageResult.data === true && !budgetsResult.error} today={today} version={grid?.version ?? ""}
         incomplete={!!incomplete} calendarMode={grid?.calendarMode ?? "exceptions"} exceptions={grid?.exceptions ?? []} canMove={canMove} initialService={params.service ?? ""}
-        projectName={project?.name ?? "Obra selecionada"} baselines={baselines} selectedBaseline={selectedBaseline} budgets={budgetsResult.data} activities={activities} dependencies={dependencies} services={services} locations={locations} canManage={canManage} defaultStartDate={(project as { construction_start_date?: string | null } | null)?.construction_start_date ?? null} /> : null}
+        projectId={projectId} projectName={project?.name ?? "Obra selecionada"} baselines={baselines} selectedBaseline={selectedBaseline} budgets={budgetsResult.data} activities={activities} dependencies={dependencies} services={services} locations={locations} canManage={canManage} defaultStartDate={(project as { construction_start_date?: string | null } | null)?.construction_start_date ?? null} /> : null}
     </AppShell>
   );
 }

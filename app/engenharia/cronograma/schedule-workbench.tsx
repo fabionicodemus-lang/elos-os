@@ -1,5 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import type { OpenPlan } from "./planning-panel";
+import "./planning.css";
 import { formatTeams, teamPeaks } from "./schedule-teams";
 import { serviceVisual } from "./schedule-visual";
 import Link from "next/link";
@@ -27,6 +30,7 @@ import {
 } from "./schedule-dialogs";
 import { buildScheduleHtml } from "./schedule-portable.mjs";
 
+const PlanningPanel = dynamic(() => import("./planning-panel").then(m => m.PlanningPanel), { ssr:false,loading:()=> <span role="status">Abrindo planejamento…</span> });
 export type ScheduleWorkbenchBaseline = {
   id: string;
   budget_id: string;
@@ -41,6 +45,7 @@ export type ScheduleWorkbenchBaseline = {
 };
 
 export type ScheduleWorkbenchActivity = ScheduleActivityData & {
+  packageName?: string; packageColor?: string; milestone?: boolean; restriction?: string;
   baseline_id: string; updated_at: string; baseStart?: string; baseFinish?: string; baseDuration?: number;
   progress?: number; locked?: string | null; measuredToday?: boolean; batchReplan?: boolean;
 };
@@ -164,7 +169,7 @@ function TeamView({ activities, services, timeline }: {
 
 export function SchedulePrevisionWorkbench({
   today, version, canMove, canCreate, exceptions, initialService, calendarMode, incomplete,
-  projectName,
+  projectId, projectName,
   baselines,
   selectedBaseline,
   budgets,
@@ -177,7 +182,7 @@ export function SchedulePrevisionWorkbench({
 }: {
   calendarMode: CalendarMode; incomplete: boolean;
   canCreate: boolean; today: string; version: string; canMove: boolean; exceptions: CalendarException[]; initialService: string;
-  projectName: string;
+  projectId:string; projectName: string;
   baselines: ScheduleWorkbenchBaseline[];
   selectedBaseline: ScheduleWorkbenchBaseline | null;
   budgets: ScheduleBudgetOption[];
@@ -198,6 +203,10 @@ export function SchedulePrevisionWorkbench({
   const timeline = useMemo(() => buildTimeline(activeActivities, selectedBaseline), [activeActivities, selectedBaseline]);
   const activityVisual = (activity: ScheduleWorkbenchActivity) => serviceVisual(serviceMap.get(activity.service_id ?? ""), activity.name);
   const base = selectedBaseline;
+  const [panel,openPanel]=useState<OpenPlan|null>(null);
+  const target=budgets.find(b=>b.id===base?.budget_id)??budgets[0];
+  const tools=!!target&&canCreate&&!incomplete&&!!projectId;
+
   const planning = canManage && base?.status !== "approved" && base?.status !== "archived";
 
   const activityCodeById = useMemo(() => new Map(activities.map((activity) => [activity.id, activity.code])), [activities]);
@@ -291,6 +300,11 @@ export function SchedulePrevisionWorkbench({
           </div>
         </details>}
       </header>
+      {tools && <div className="pt-tools" role="group" aria-label="Funcionalidades de planejamento">
+        {["Pacotes de trabalho","Lotes","Lançar atividades","Atividades","Copiar","Importar","Controle","Versões"].map((label,tab)=>
+          <button key={label} type="button" onClick={()=>openPanel({tab})}>{tab===0?"+ ":""}{label}</button>)}
+      </div>}
+      {tools && panel && <PlanningPanel {...{projectName,base,version,activities,dependencies,locations,services,exceptions,today}} project={projectId} budget={target} settings={panel} close={()=>openPanel(null)}/>}
       {base ? <>
         <div className="sb-reference">
           <select aria-label="Linha de base" value={base.id} onChange={e => { router.push(`?baseline=${e.target.value}`); }}>
@@ -305,6 +319,7 @@ export function SchedulePrevisionWorkbench({
         </div>
         {(tab === "gantt" || tab === "lob") && <ScheduleBoard
           {...{ base, today, level, setLevel, version, canMove, canManage, calendarMode, exceptions, activities, dependencies, services, locations, service, setService, projectName }}
+          onPackage={tools?(keys=>openPanel({tab:4,keys})):undefined}
           balance={tab === "lob"} pickMonth={value => { setMonth(value); setTab("finance"); }} />}
         {tab === "teams" && <TeamView activities={activities} services={services} timeline={timeline} />}
         {tab === "finance" && <FinanceView month={month} baseline={base.id} activities={activities} openService={viewService} />}

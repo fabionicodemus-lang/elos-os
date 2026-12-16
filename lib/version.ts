@@ -1,3 +1,3 @@
 // Fonte única da versão exibida no sistema (título da aba, cabeçalho das telas).
-export const APP_VERSION = "V0.72.8";
+export const APP_VERSION = "V0.73.0";
 export const APP_VERSION_LABEL = `${APP_VERSION} · sistema integrado`;

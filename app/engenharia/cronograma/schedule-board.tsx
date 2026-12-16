@@ -10,6 +10,7 @@ import { frontOf, groupBars, type Bar, type Level } from "./schedule-groups.mjs"
 import { dateBR, ScheduleReview, StageReview, ForecastBand } from "./schedule-review";
 
 export type BoardProps = {
+  onPackage?:(keys:string[])=>void;
   base: ScheduleWorkbenchBaseline; activities: Task[]; dependencies: ScheduleWorkbenchDependency[];
   services: ScheduleServiceOption[]; locations: ScheduleLocationOption[]; exceptions: CalendarException[];
   level: Level; setLevel: (level: Level) => void;
@@ -31,6 +32,12 @@ function movable(task: Bar) {
 }
 function barVisual(task: Bar, service?: ScheduleServiceOption) {
   const original = serviceVisual(service, task.name);
+  const color=task.packageColor;
+  if (task.level!=="stage" && color && /^#[a-f0-9]{6}$/i.test(color)) {
+    const n=parseInt(color.slice(1),16);
+    const light=0.299*(n>>16)+0.587*((n>>8)&255)+0.114*(n&255);
+    return {color,abbreviation:task.packageName?.slice(0,5) || original.abbreviation,textColor:light>150?"#142e32":"#ffffff"};
+  }
   return task.color ? { color: task.color, abbreviation: task.tag, textColor: "#142e32" }
     : { ...original, abbreviation: original.abbreviation.slice(0, 4) };
 }
@@ -164,12 +171,13 @@ export function ScheduleBoard(grid: BoardProps) {
     for (const a of activities) {
       if (service && a.service_id !== service) continue;
       if (focus === "active" && !(a.planned_start <= today && a.planned_finish >= today && Number(a.progress || 0) < 100)) continue;
+      if (focus === "late" && !(a.planned_finish < today && Number(a.progress||0)<100)) continue;
       if (focus === "pending" && a.planning_status === "approved") continue;
       if (focus === "moved" && !changed(a)) continue;
       if (focus === "unlinked" && a.service_id) continue;
       if (search) {
         const s = serviceMap.get(a.service_id ?? ""), l = locationMap.get(a.location_id ?? "");
-        if (!normalizeServiceText([a.code, a.name, frontOf(a).label, s?.code, s?.description, l?.code, l?.name].join(" ")).includes(search)) continue;
+        if (!normalizeServiceText([a.code, a.name, a.packageName, a.restriction, frontOf(a).label, s?.code, s?.description, l?.code, l?.name].join(" ")).includes(search)) continue;
       }
       visible.push(a);
     }
@@ -299,7 +307,7 @@ export function ScheduleBoard(grid: BoardProps) {
         {service && !serviceMap.has(service) && <option value={service}>Serviço selecionado</option>}
       </select>
       <select aria-label="Filtrar situação" value={focus} onChange={e => { setFamily(""); setFocus(e.target.value); }}>
-        <option value="all">Todas as atividades</option><option value="active">Em curso hoje</option>
+        <option value="all">Todas as atividades</option><option value="late">Atrasadas</option><option value="active">Em curso hoje</option>
         {execution ? <option value="moved">Reprogramadas</option> : <option value="pending">A revisar</option>}
         <option value="unlinked">Sem serviço</option>
       </select>
@@ -376,13 +384,14 @@ export function ScheduleBoard(grid: BoardProps) {
                     width: Math.max(5, x(task.baseFinish ?? task.planned_finish) - x(task.baseStart ?? task.planned_start) + px),
                   }} />}
                   {ghost && <i className="sb-origin" style={{ left, top, width: w }} />}
-                  <button type="button" title={title} aria-label={title} data-movable={editable}
+                  <button type="button" onContextMenu={e=>{if(grid.onPackage){e.preventDefault();grid.onPackage(task.members.map(m=>m.code))}}}
+                    title={title+(task.restriction?" · Restrição: "+task.restriction:"")+(grid.onPackage?" · Clique direito para copiar":"")} aria-label={title} data-movable={editable}
                     className={`sb-bar${ghost ? " sb-ghost" : ""}`} data-size={task.members.length}
                     style={{ top, left: ghost ? x(a) : left, width: barWidth, backgroundColor: visual.color, color: visual.textColor }}
                     onPointerDown={e => begin(e, task)} onPointerMove={move} onPointerUp={e => release(e, task)}
                     onPointerCancel={() => setDrag(null)} onLostPointerCapture={() => setDrag(null)}
                     onClick={e => { if (!editable || e.detail === 0) open(task); }}>
-                    {barWidth > 25 && <span>{barWidth > 108 && task.color && task.label.length * 6.5 + 38 < barWidth ? task.label : visual.abbreviation.slice(0, Math.max(2, Math.floor((barWidth-7)/7)))}
+                    {barWidth > 25 && <span>{task.milestone?"◆ ":""}{barWidth > 108 && task.color && task.label.length * 6.5 + 38 < barWidth ? task.label : visual.abbreviation.slice(0, Math.max(2, Math.floor((barWidth-7)/7)))}
                       {many && barWidth > 52 ? ` · ${task.members.length}` : !many && grid.calendarMode !== "unavailable" && barWidth > 130 ? ` · ${task.duration_days}d` : ""}</span>}
                     {execution && Number(task.progress) > 0 && <i style={{ width: `${task.progress}%` }} />}
                     {editable && barWidth > 32 && <b data-resize="true" title="Arraste para alterar a duração" />}
