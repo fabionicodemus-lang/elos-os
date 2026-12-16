@@ -14,6 +14,7 @@ import {
   fromGrid,
   launch,
   lotOptions,
+  packageCounts,
   refreshDates,
   remove,
   replicate,
@@ -176,15 +177,7 @@ function Workspace({
   const { rows, lots, packs } = plan;
   const current = packs.find((p) => p.name === pick) ?? packs[0];
   const previous = useMemo(() => new Map(original.rows.map((r) => [r.key, r])), [original]);
-  const counts = useMemo(() => {
-    const counts = new Map<string, Set<string>>();
-    for (const row of rows) {
-      const s = counts.get(row.pack) ?? new Set<string>();
-      s.add(row.lot + "/" + row.key.split("__")[0]);
-      counts.set(row.pack, s);
-    }
-    return counts;
-  }, [rows]);
+  const counts = useMemo(() => packageCounts(rows), [rows]);
   const dirty = original !== plan || !!draft || !!row;
   function quit() {
     if (!busy && (!dirty || confirm("Sair e descartar as alterações desta simulação?"))) close();
@@ -667,7 +660,15 @@ function Workspace({
                         {i + 1} · {p.name}
                       </strong>
                       <small>
-                        {counts.get(p.name) ?? 0} atividades · {p.steps.length} serviços
+                        {counts.get(p.name) ?? 0} {counts.get(p.name) === 1 ? "atividade" : "atividades"} ·{" "}
+                        {p.steps.length} {p.steps.length === 1 ? "serviço" : "serviços"}
+                        {p.steps.length > 1 &&
+                          " · " +
+                            p.steps
+                              .slice(0, 3)
+                              .map((s) => s.name)
+                              .join(p.auto ? " → " : " / ") +
+                            (p.steps.length > 3 ? " …" : "")}
                       </small>
                     </div>
                     <button

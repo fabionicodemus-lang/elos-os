@@ -6,3 +6,5 @@ export type Bar = Task & {
 export function frontOf(a: Task): {key: string; tag: string; label: string; stage: string; color: string};
 export function frontKey(a: Task): string;
 export function groupBars(tasks: Task[], level: Level): Bar[];
+
+export function packageVisual(name: string): { tag: string; stage: string; color: string };
