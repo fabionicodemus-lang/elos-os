@@ -31,12 +31,13 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
     : role.id
       ? supabase.from("role_permissions").select("permission_key").eq("role_id", role.id).eq("allowed", true)
       : Promise.resolve({ data: [], error: null });
-  const [projectsResult, profileResult, permissionResult, platformResult, clock] = await Promise.all([
+  const [projectsResult, profileResult, permissionResult, platformResult, clock, drawingAlerts] = await Promise.all([
     supabase.from("projects").select("id, name, code").eq("company_id", companyId).neq("status", "archived").order("name"),
     supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
     permissionQuery,
     supabase.rpc("is_platform_admin"),
     clockAccess({ supabase, companyId, projectId }),
+    projectId ? supabase.rpc("drawing_inbox", { c: companyId, p: projectId }) : Promise.resolve({data:0}),
   ]);
   const projects = (projectsResult.data ?? []) as Project[];
   const permissions = new Set(
@@ -161,6 +162,10 @@ export async function AppShell({ activeGroup, activeItem, eyebrow, title, descri
       { label: "Unidades privativas", href: projectUnitsHref, active: activeItem === "project-units", disabled: !projectUnitsHref },
     ]},
     { key: "engineering", label: "Engenharia", icon: "♙", active: activeGroup === "engineering", items: [
+      ...(can("drawings.view") && drawingAlerts.data != null ? [{
+        label: drawingAlerts.data > 0 ? `Projetos · ${drawingAlerts.data} para confirmar` : "Projetos",
+        href: "/engenharia/projetos", active: activeItem === "drawings",
+      }] : []),
       { label: "Orçamentos", sectionLabel: "Orçamentos" },
       { label: "Orçamentos", href: budgetsHref, active: activeItem === "budgets", disabled: !budgetsHref },
       { label: "Serviços", href: servicesHref, active: activeItem === "services", disabled: !servicesHref },

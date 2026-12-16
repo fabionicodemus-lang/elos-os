@@ -26,6 +26,7 @@ export function ProjectSwitcher({
   const companyOverview = searchParams.get("workspace") === "company";
 
   const returnTo = useMemo(() => {
+    if (pathname === "/engenharia/projetos") return pathname;
     const query = searchParams.toString();
     return query ? `${pathname}?${query}` : pathname;
   }, [pathname, searchParams]);
