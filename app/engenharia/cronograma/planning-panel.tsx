@@ -13,6 +13,7 @@ import {
   fitLots,
   fromGrid,
   launch,
+  lotOptions,
   refreshDates,
   remove,
   replicate,
@@ -164,7 +165,7 @@ function Workspace({
   const body = useRef<HTMLDivElement>(null);
   const cal: Calendar = { sat, exceptions };
   const catalog = useMemo(() => services.concat(pending), [services, pending]);
-  const allLocations = useMemo(() => locations.map((l) => ({ ...l, group: "" })), [locations]);
+  const allLocations = useMemo(() => lotOptions(locations), [locations]);
   const [batch, linkBudget] = useState("");
   const references = new Set([
     ...plan.rows.map((r) => r.service),

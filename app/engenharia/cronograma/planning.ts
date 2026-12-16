@@ -176,6 +176,16 @@ export function validate(plan: Plan) {
     plan.edges,
   );
 }
+// Quando há locais homônimos, mantenha o ID original e diferencie o rótulo pelo código.
+export function lotOptions(locations: ScheduleLocationOption[]): Lot[] {
+  const count = new Map<string, number>();
+  for (const l of locations) count.set(clean(l.name), (count.get(clean(l.name)) ?? 0) + 1);
+  return locations.map((l) => ({
+    ...l,
+    group: "",
+    name: count.get(clean(l.name))! > 1 ? l.name + " · " + l.code : l.name,
+  }));
+}
 export function fromGrid(
   tasks: ScheduleWorkbenchActivity[],
   deps: ScheduleWorkbenchDependency[],
@@ -183,12 +193,13 @@ export function fromGrid(
   services: ScheduleServiceOption[],
   layout?: Layout | null,
 ): Plan {
-  const loc = new Map(locations.map((l) => [l.id, l.name])),
+  const options = lotOptions(locations);
+  const loc = new Map(options.map((l) => [l.id, l.name])),
     names = new Map(services.map((s) => [s.id, s.description]));
   const lots = (layout?.lots ?? []).map((l) => ({ ...l, name: loc.get(l.id) ?? l.name }));
   const used = new Set(lots.map((l) => l.id));
   const referenced = new Set(tasks.map((a) => a.location_id));
-  for (const l of locations)
+  for (const l of options)
     if (!used.has(l.id) && (!layout || referenced.has(l.id))) lots.push({ ...l, group: "" });
   const codes = new Map(tasks.map((a) => [a.id, a.code]));
   const rows = tasks
@@ -496,11 +507,27 @@ export function refreshDates(plan: Plan, source: Plan) {
 }
 export function fitLots(plan: Plan, source: Plan) {
   const dest = new Map(plan.lots.map((l) => [clean(l.name), l]));
+  const aliases = new Map<string, string[]>();
+  for (const l of plan.lots) {
+    const suffix = " · " + l.code;
+    if (!l.id || !l.name.endsWith(suffix)) continue;
+    const key = clean(l.name.slice(0, -suffix.length));
+    aliases.set(key, [...(aliases.get(key) ?? []), l.name]);
+  }
   const used = new Set(plan.lots.map((l) => l.code));
   let k = 0;
   const lots = source.lots.map((l) => {
     const existing = dest.get(clean(l.name));
     if (existing) return { ...existing, group: l.group || existing.group };
+    const matches = aliases.get(clean(l.name));
+    if (matches && matches.length > 1)
+      throw Error(
+        "Há mais de um local chamado " +
+          l.name +
+          ". Informe o nome com o código do destino no arquivo ou na lista: " +
+          matches.join(" / ") +
+          ".",
+      );
     let code;
     do {
       code = "LOT-" + String(++k).padStart(3, "0");

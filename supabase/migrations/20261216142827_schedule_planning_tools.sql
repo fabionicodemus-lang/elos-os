@@ -38,7 +38,7 @@ begin
  end if;
  if exists(select from jsonb_to_recordset(lots) as l(id text,name text,code text)
     left join public.engineering_takeoff_locations t on t.company_id=p_company and t.project_id=p_project and t.id=nullif(l.id,'')::uuid and t.status='active'
-    where nullif(trim(l.name),'') is null or nullif(trim(l.code),'') is null or (nullif(l.id,'') is not null and (t.id is null or t.name<>l.name or t.code<>l.code)))
+    where nullif(trim(l.name),'') is null or nullif(trim(l.code),'') is null or (nullif(l.id,'') is not null and (t.id is null or l.name not in (t.name,t.name||' · '||t.code) or t.code<>l.code)))
     or exists(select from jsonb_array_elements(lots) l group by l->>'name' having count(*)>1)
  then raise exception 'Lote divergente. Atualize os pavimentos da obra.';end if;
  if exists(select from jsonb_array_elements(lots) l where coalesce(l->>'id','')='') then
@@ -50,7 +50,7 @@ begin
  end if;
  select coalesce(jsonb_agg(l || jsonb_build_object('id',t.id) order by ord),'[]') into lots
  from jsonb_array_elements(lots) with ordinality el(l,ord)
- join public.engineering_takeoff_locations t on t.company_id=p_company and t.project_id=p_project and t.status='active' and t.code=l->>'code' and t.name=l->>'name';
+ join public.engineering_takeoff_locations t on t.company_id=p_company and t.project_id=p_project and t.status='active' and t.code=l->>'code' and (l->>'name'=t.name or (l->>'id'=t.id::text and l->>'name'=(t.name||' · '||t.code)));
  if jsonb_array_length(lots)<>jsonb_array_length(p_data->'lots') then raise exception 'Lotes indisponíveis.';end if;
  if exists(select from jsonb_to_recordset(activities) a(key text,name text,lot text,service text,start date,"end" date,days int,cost numeric,qty numeric)
   left join public.engineering_services s on s.company_id=p_company and s.id=nullif(a.service,'')::uuid and s.status='active'

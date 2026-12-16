@@ -13,6 +13,9 @@ import {
   refreshDates,
   remove,
   cascade,
+  lotOptions,
+  fitLots,
+  fromGrid,
 } from "../../app/engenharia/cronograma/planning.ts";
 const migration = readFileSync(
   new URL("../../supabase/migrations/20261216142827_schedule_planning_tools.sql", import.meta.url),
@@ -171,4 +174,19 @@ test("Rateio preserva a soma de serviços com frações de centavo", () => {
     401,
   );
   assert.equal(split.rows[2].cost, 2);
+});
+
+test("Distingue locais homônimos mantendo os IDs e bloqueia a escolha ambígua", () => {
+  const locations = [
+    { id: id(1), name: "Térreo", code: "A" },
+    { id: id(2), name: "TERREO", code: "B" },
+  ];
+  const p = fromGrid([], [], locations, []);
+  assert.deepEqual(
+    p.lots.map((l) => l.name),
+    ["Térreo · A", "TERREO · B"],
+  );
+  validate(p);
+  assert.throws(() => fitLots(p, { ...blank(), lots: lotOptions(locations.slice(0, 1)) }), /mais de um local/);
+  assert.equal(fitLots(p, { ...blank(), lots: [{ name: "Térreo · B" }] }).lots[0].id, id(2));
 });
