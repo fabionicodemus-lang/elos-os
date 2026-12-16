@@ -251,8 +251,8 @@ export function PlanningGrid({
       <div
         ref={ref}
         className="pg-scroll"
-        onScroll={() => {
-          scroll();
+        onScroll={scroll}
+        onWheel={() => {
           if (menu) context(null);
         }}
       >
@@ -266,7 +266,17 @@ export function PlanningGrid({
             .filter(({ m, n }) => (m + n - first) * px >= slice.x && (m - first) * px < slice.x + slice.w)
             .map(({ m, n, label }) => (
               <span key={m} style={{ left: left + (m - first) * px, width: n * px }}>
-                {label}
+                <b
+                  style={{
+                    position: "sticky",
+                    left: left + 7,
+                    display: "block",
+                    width: "max-content",
+                    fontWeight: "inherit",
+                  }}
+                >
+                  {label}
+                </b>
               </span>
             ))}
           {ticks.map((i) => (
