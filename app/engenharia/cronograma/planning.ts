@@ -1,3 +1,4 @@
+import { packageVisual } from "./schedule-groups.mjs";
 import type { ScheduleWorkbenchActivity, ScheduleWorkbenchDependency } from "./schedule-workbench";
 import type { ScheduleLocationOption, ScheduleServiceOption } from "./schedule-dialogs";
 import { finishFromStart, workdayCount, type CalendarException } from "./schedule-cascade.mjs";
@@ -95,7 +96,7 @@ export const step = (name = ""): Step => ({
 });
 export const emptyPackage = (name = ""): Package => ({
   name,
-  color: "#087f79",
+  color: packageVisual(name).color,
   steps: [],
   auto: true,
   links: [],
@@ -186,6 +187,15 @@ export function lotOptions(locations: ScheduleLocationOption[]): Lot[] {
     name: count.get(clean(l.name))! > 1 ? l.name + " · " + l.code : l.name,
   }));
 }
+export function packageCounts(rows: Row[]) {
+  const keys = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const launches = keys.get(row.pack) ?? new Set<string>();
+    launches.add(JSON.stringify([row.lot, row.key.split("__")[0]]));
+    keys.set(row.pack, launches);
+  }
+  return new Map([...keys].map(([name, launches]) => [name, launches.size] as const));
+}
 export function fromGrid(
   tasks: ScheduleWorkbenchActivity[],
   deps: ScheduleWorkbenchDependency[],
@@ -199,8 +209,14 @@ export function fromGrid(
   const lots = (layout?.lots ?? []).map((l) => ({ ...l, name: loc.get(l.id) ?? l.name }));
   const used = new Set(lots.map((l) => l.id));
   const referenced = new Set(tasks.map((a) => a.location_id));
+  const typical = new Set(
+    tasks
+      .filter((a) => a.notes?.startsWith("Prevision ID ") && a.notes.includes(" · TIPOS"))
+      .map((a) => a.location_id),
+  );
   for (const l of options)
-    if (!used.has(l.id) && (!layout || referenced.has(l.id))) lots.push({ ...l, group: "" });
+    if (!used.has(l.id) && (!layout || referenced.has(l.id)))
+      lots.push({ ...l, group: typical.has(l.id) ? "TIPOS" : "" });
   const codes = new Map(tasks.map((a) => [a.id, a.code]));
   const rows = tasks
     .slice()

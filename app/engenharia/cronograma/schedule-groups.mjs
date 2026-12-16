@@ -41,8 +41,18 @@ function infer(name) {
   return "";
 }
 
+export function packageVisual(name) {
+  const tag = name.trim().split(/[ .-]/)[0].toUpperCase();
+  const known = Object.hasOwn(fronts, tag) ? tag : infer(name);
+  const stage = fronts[known]?.[1] || (Object.hasOwn(stages, tag) ? tag : "");
+  return { tag, stage, color: fronts[known]?.[2] || stages[stage]?.[1] || "#087f79" };
+}
+
 export function frontOf(a) {
-  if (a.packageName) return {key:"code:"+a.code.split("__")[0], tag:a.packageName.split(" ")[0],label:a.packageName,stage:"",color:a.packageColor || ""};
+  if (a.packageName) {
+    const visual = packageVisual(a.packageName);
+    return { ...visual, key: "code:" + a.code.split("__")[0], label: a.packageName, color: a.packageColor || visual.color };
+  }
   const code = String(a.code ?? "").trim().toUpperCase();
   const root = code.split("__")[0];
   const token = root.split("-")[0];

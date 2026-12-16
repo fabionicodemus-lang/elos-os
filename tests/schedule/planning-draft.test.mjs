@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import {
   blank,
+  packageCounts,
   step,
   emptyPackage,
   launch,
@@ -189,4 +190,21 @@ test("Distingue locais homônimos mantendo os IDs e bloqueia a escolha ambígua"
   validate(p);
   assert.throws(() => fitLots(p, { ...blank(), lots: lotOptions(locations.slice(0, 1)) }), /mais de um local/);
   assert.equal(fitLots(p, { ...blank(), lots: [{ name: "Térreo · B" }] }).lots[0].id, id(2));
+});
+
+test("A lista conta uma atividade por lançamento e preserva o grupo dos tipos", () => {
+  const p = launchModel();
+  assert.equal(packageCounts(p.rows).get("Estrutura"), 2);
+  const copy = replicate(p, new Set(p.rows.slice(0, 3).map((r) => r.key)), ["P2"], "2027-02-01", 0, cal);
+  assert.equal(packageCounts(copy.rows).get("Estrutura"), 3);
+  const item = {
+    id: id(1),
+    location_id: id(2),
+    name: "EST - Estrutura",
+    code: "PV01-001",
+    notes: "Prevision ID 1 | Pacote 1 | EST · TIPOS",
+  };
+  const plan = fromGrid([item], [], [{ id: id(2), name: "Tipo 01", code: "A" }], []);
+  assert.equal(plan.lots[0].group, "TIPOS");
+  assert.notEqual(plan.packs[0].color, emptyPackage("ELE - Elétrica").color);
 });
