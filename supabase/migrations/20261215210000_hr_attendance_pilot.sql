@@ -15,11 +15,9 @@ create table rh_clock.devices (
   project_id uuid not null references public.projects,
   label text not null,
   adapter text not null check (adapter='idface-access-7'),
-  serial text check (length(serial)>0),
-  firmware text check (length(firmware)>0),
-  hardware_id text check (hardware_id ~ '^[1-9][0-9]{0,18}$'),
-  -- Sem identificação física, a instalação serve apenas ao painel de consulta.
-  check (num_nonnulls(serial,firmware,hardware_id) in (0,3)),
+  serial text not null check (length(serial)>0),
+  firmware text not null check (length(firmware)>0),
+  hardware_id text not null check (hardware_id ~ '^[1-9][0-9]{0,18}$'),
   enabled boolean not null default false,
   last_id bigint not null default 0,
   last_sync timestamptz,
@@ -28,8 +26,6 @@ create table rh_clock.devices (
   unique(company_id,project_id,id)
 );
 create unique index clock_one_generation on rh_clock.devices(serial) where enabled;
-
-create unique index clock_one_pending on rh_clock.devices(company_id,project_id) where enabled and serial is null;
 
 create table rh_clock.operators (
   company_id uuid not null, project_id uuid not null, device_id uuid not null,
@@ -100,7 +96,16 @@ execute function rh_clock.close_links();
 
 create function rh_clock.access_level(c uuid,p uuid,d uuid)
 returns text language sql stable security definer set search_path='' as $$
-  select case when v.serial is not null and o.can_map and public.has_company_permission(c,'hr.attendance.mapping.manage')
+  -- Sem leitor, qualquer obra da empresa pode exibir o painel vazio.
+  -- Um dispositivo real continua exigindo autorização individual de operação.
+  select 'view'::text where d is null
+    and public.has_company_permission(c,'hr.attendance.view')
+    and exists(select 1 from public.company_memberships m
+      where m.user_id=auth.uid() and m.company_id=c and m.status='active')
+    and exists(select 1 from public.projects w where w.company_id=c and w.id=p and w.status<>'archived')
+    and not exists(select 1 from rh_clock.devices v where v.company_id=c and v.project_id=p)
+  union all
+  select case when o.can_map and public.has_company_permission(c,'hr.attendance.mapping.manage')
     and public.has_company_permission(c,'hr.employees.manage') then 'manage' else 'view' end
   from rh_clock.operators o
   join rh_clock.devices v on v.id=o.device_id and v.enabled
@@ -113,14 +118,6 @@ $$;
 create function public.hr_clock_access(c uuid,p uuid,d uuid)
 returns text language sql stable security definer set search_path='' as $$
   select rh_clock.access_level(c,p,d)
-$$;
-
--- Permite publicar o painel antes da instalação, sem expor nenhum outro leitor.
-create function public.hr_clock_pending(c uuid,p uuid)
-returns uuid language sql stable security definer set search_path='' as $$
-  select v.id from rh_clock.devices v
-  where v.company_id=c and v.project_id=p and v.enabled and v.serial is null
-    and rh_clock.access_level(c,p,v.id)='view'
 $$;
 
 create function public.hr_clock_link(c uuid,p uuid,d uuid,employee uuid,external_user text,closing boolean)
@@ -163,8 +160,11 @@ begin
   end if;
   return jsonb_build_object(
     'employee',selected,
-    'device',(select jsonb_build_object('label',v.label,'last',v.last_sync,'cursor',v.last_id::text,
-      'active',v.last_sync>now()-interval '1 minute','fault',v.fault,'project',w.name) from rh_clock.devices v join public.projects w on w.id=v.project_id where v.id=d),
+    'device',case when d is null then
+      (select jsonb_build_object('project',w.name,'label','Leitor de ponto','cursor','0',
+        'active',false,'last',null,'fault',null) from public.projects w where w.id=p and w.company_id=c)
+      else (select jsonb_build_object('label',v.label,'last',v.last_sync,'cursor',v.last_id::text,
+      'active',v.last_sync>now()-interval '1 minute','fault',v.fault,'project',w.name) from rh_clock.devices v join public.projects w on w.id=v.project_id where v.id=d) end,
     'links',(select count(*) from rh_clock.links where device_id=d and ended_at is null),
     'pending',(select count(*) from rh_clock.marks where device_id=d and employee_id is null),
     'daily',(select count(*) from rh_clock.marks where device_id=d and occurred_at>=lo and occurred_at<hi),
@@ -191,7 +191,7 @@ declare
   previous bigint:=0; worker uuid; issue text; added int:=0;
 begin
   select * into v from rh_clock.devices where id=d and company_id=c and project_id=p
-    and enabled and serial is not null and adapter='idface-access-7' and serial=packet->>'serial'
+    and enabled and adapter='idface-access-7' and serial=packet->>'serial'
     and hardware_id=packet->>'hardwareId' and firmware=packet->>'firmware'
     and exists(select 1 from public.projects where id=p and company_id=c and status<>'archived')
     for update;
@@ -250,11 +250,11 @@ begin
 end $$;
 
 revoke all on all functions in schema rh_clock from public,anon,authenticated,service_role;
-revoke all on function public.hr_clock_access(uuid,uuid,uuid), public.hr_clock_pending(uuid,uuid),
+revoke all on function public.hr_clock_access(uuid,uuid,uuid),
   public.hr_clock_report(uuid,uuid,uuid,date,int,boolean,uuid),
   public.hr_clock_link(uuid,uuid,uuid,uuid,text,boolean),
   public.hr_clock_receive(uuid,uuid,uuid,uuid,jsonb) from public,anon,authenticated,service_role;
-grant execute on function public.hr_clock_access(uuid,uuid,uuid), public.hr_clock_pending(uuid,uuid),
+grant execute on function public.hr_clock_access(uuid,uuid,uuid),
   public.hr_clock_report(uuid,uuid,uuid,date,int,boolean,uuid),
   public.hr_clock_link(uuid,uuid,uuid,uuid,text,boolean) to authenticated;
 grant execute on function public.hr_clock_receive(uuid,uuid,uuid,uuid,jsonb) to service_role;

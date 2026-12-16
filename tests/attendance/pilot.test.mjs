@@ -74,31 +74,32 @@ test("Piloto integrado com PostgreSQL e coletor Python", async t=>{
   const commit = async args => value("select hr_clock_receive($1,$2,$3,$4,$5) v",
     [args.c,args.p,args.d,args.request_nonce,JSON.stringify(args.packet)]);
   const send = (packet,nonce) => receive(request(packet,nonce),commit,env);
+  await t.test("Painel de consulta em todas as obras sem leitor, com isolamento entre empresas",async()=>{
+    const panel = (company,project) => value("select hr_clock_report($1,$2,null,current_date,1,false,null) v",[company,project]);
+    const third = randomUUID();
+    await db.exec(`insert into projects values ('${third}','${other}','active','Outra construtora');
+      insert into company_memberships values ('${other}','${other}','active');
+      set role authenticated`);
+    assert.equal((await panel(c,p)).device.project,"Obra A");
+    assert.equal((await panel(c,other)).device.project,"Obra B");
+    assert.deepEqual((await panel(c,p)).rows,[]);
+    await assert.rejects(panel(c,third),/denied/);
+    await assert.rejects(panel(other,third),/denied/);
+    await assert.rejects(value("select hr_clock_link($1,$2,null,$3,'42',false) v",[c,p,employee]),/denied/);
+    await db.exec(`reset role; update projects set status='archived' where id='${other}'`);
+    await assert.rejects(panel(c,other),/denied/);
+    await db.exec(`update projects set status='active' where id='${other}'`);
+  });
   await db.exec(`insert into rh_clock.devices(id,company_id,project_id,label,adapter,serial,firmware,hardware_id,created_by)
       values('${d}','${c}','${p}','Teste','idface-access-7','DEMO','v1','9007199254740993','${actor}');
     insert into rh_clock.operators(company_id,project_id,device_id,user_id,can_map,created_by)
       values('${c}','${p}','${d}','${actor}',true,'${actor}')`);
-  await t.test("Painel sem hardware é restrito ao operador e não admite ingestão nem vínculos",async()=>{
-    const pending = (project=p) => value("select hr_clock_pending($1,$2) v",[c,project]);
-    await db.exec("update rh_clock.devices set enabled=true,serial=null,hardware_id=null,firmware=null; set role authenticated");
-    assert.equal(await pending(),d);
-    assert.equal(await pending(other),null);
-    assert.equal(await access(),"view");
-    assert.equal((await report()).daily,0);
-    await assert.rejects(link(),/denied/);
-    await db.exec(`set demo.uid='${other}'`);
-    assert.equal(await pending(),null);
-    await db.exec(`set demo.uid='${actor}'; reset role; set role service_role`);
-    assert.equal((await send(seek)).status,403);
-    await db.exec("reset role; update rh_clock.devices set serial='DEMO',firmware='v1',hardware_id='9007199254740993'");
-    assert.equal(await pending(),null);
-    await db.exec("update rh_clock.devices set enabled=false");
-  });
   await t.test("Isolamento por geração, empresa, obra, operador e perfil",async()=>{
     assert.equal(await access(),null);
     assert.equal((await send(seek)).status,403);
     await db.exec("update rh_clock.devices set enabled=true; set role authenticated");
     assert.equal(await access(),"manage");
+    assert.equal(await value("select hr_clock_access($1,$2,null) v",[c,p]),null);
     assert.equal(await access(c,other),null);
     assert.equal(await access(other),null);
     await assert.rejects(db.query("select * from rh_clock.marks"),/permission denied/);

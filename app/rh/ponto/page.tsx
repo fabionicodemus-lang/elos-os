@@ -53,7 +53,7 @@ export default async function ClockPage({ searchParams }: {
       actions={access.manage ? <Link prefetch={false} className="elos-button primary" href="/rh/colaboradores">Gerenciar vínculos</Link> : undefined}>
       {!access.pending && !params.employee && <Refresh />}
       {access.pending && <div className="auth-message workspace-message">
-        <strong>Coleta desligada.</strong> Aguardando a instalação e a validação do iDFace nesta obra.
+        <strong>Coleta desligada.</strong> Nenhum leitor foi conectado a esta obra.
         Continue usando o controle de ponto atual.
       </div>}
       <section className="hr-kpis">
@@ -73,7 +73,7 @@ export default async function ClockPage({ searchParams }: {
         {employee ? <>
           <div className="hr-panel-head"><div><span>{device.project} · {device.label}</span><h2>{employee.name} · {employee.code}</h2></div></div>
           <form className="hr-form-grid" action={changeLink}>
-            <input type="hidden" name="device" value={access.scope.d} />
+            <input type="hidden" name="device" value={access.scope.d ?? ""} />
             <input type="hidden" name="employee" value={employee.id} />
             <input type="hidden" name="mode" value={closing ? "close" : "link"} />
             <label><span>ID do usuário no iDFace</span>
